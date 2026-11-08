@@ -115,6 +115,18 @@ public class AccountRepository {
 
 
 
+    public void lockAccountForUpdate(Connection conn, String accountId) throws SQLException {
+        String sql = "SELECT account_id, balance FROM accounts WHERE account_id = ? FOR UPDATE";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, accountId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new SQLException("Tài khoản không tồn tại để khóa: " + accountId);
+                }
+            }
+        }
+    }
+
     public boolean updatePassword(String accountId, String hashedPassword) throws SQLException {
         String sql = "UPDATE accounts SET password = ? WHERE account_id = ?";
         try (Connection conn = DBConnection.getConnection();
@@ -125,11 +137,70 @@ public class AccountRepository {
         }
     }
 
+    public void incrementFailedPin(String accountId) {
+        String sql = "UPDATE accounts SET failed_pin_attempts = COALESCE(failed_pin_attempts, 0) + 1 WHERE account_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, accountId);
+            ps.executeUpdate();
+        } catch (SQLException ignored) {}
+    }
+
+    public void resetFailedPin(String accountId) {
+        String sql = "UPDATE accounts SET failed_pin_attempts = 0, pin_locked_until = NULL WHERE account_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, accountId);
+            ps.executeUpdate();
+        } catch (SQLException ignored) {}
+    }
+
+    public void lockPin(String accountId, LocalDateTime until) {
+        String sql = "UPDATE accounts SET pin_locked_until = ? WHERE account_id = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setTimestamp(1, Timestamp.valueOf(until));
+            ps.setString(2, accountId);
+            ps.executeUpdate();
+        } catch (SQLException ignored) {}
+    }
+
+    public void incrementFailedLogin(String accountId) {
+        String sql = "UPDATE accounts SET failed_login_attempts = COALESCE(failed_login_attempts, 0) + 1 WHERE account_id = ? OR cccd = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, accountId);
+            ps.setString(2, accountId);
+            ps.executeUpdate();
+        } catch (SQLException ignored) {}
+    }
+
+    public void resetFailedLogin(String accountId) {
+        String sql = "UPDATE accounts SET failed_login_attempts = 0, login_locked_until = NULL WHERE account_id = ? OR cccd = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, accountId);
+            ps.setString(2, accountId);
+            ps.executeUpdate();
+        } catch (SQLException ignored) {}
+    }
+
+    public void lockLogin(String accountId, LocalDateTime until) {
+        String sql = "UPDATE accounts SET login_locked_until = ? WHERE account_id = ? OR cccd = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setTimestamp(1, Timestamp.valueOf(until));
+            ps.setString(2, accountId);
+            ps.setString(3, accountId);
+            ps.executeUpdate();
+        } catch (SQLException ignored) {}
+    }
+
     private Account mapRow(ResultSet rs) throws SQLException {
         Timestamp ts = rs.getTimestamp("created_at");
         LocalDateTime createdAt = ts != null ? ts.toLocalDateTime() : LocalDateTime.now();
 
-        return new Account(
+        Account acc = new Account(
                 rs.getString("account_id"),
                 rs.getString("full_name"),
                 rs.getString("cccd"),
@@ -140,5 +211,18 @@ public class AccountRepository {
                 rs.getString("status"),
                 createdAt
         );
+
+        try {
+            acc.setFailedPinAttempts(rs.getInt("failed_pin_attempts"));
+            Timestamp lockPinTs = rs.getTimestamp("pin_locked_until");
+            if (lockPinTs != null) acc.setPinLockedUntil(lockPinTs.toLocalDateTime());
+            acc.setFailedLoginAttempts(rs.getInt("failed_login_attempts"));
+            Timestamp lockLoginTs = rs.getTimestamp("login_locked_until");
+            if (lockLoginTs != null) acc.setLoginLockedUntil(lockLoginTs.toLocalDateTime());
+        } catch (SQLException ignored) {
+            // Trường hợp DB chưa cập nhật các cột mới
+        }
+
+        return acc;
     }
 }

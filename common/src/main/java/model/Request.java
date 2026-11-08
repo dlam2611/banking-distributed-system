@@ -13,6 +13,7 @@ public class Request implements Serializable {
     private MessageType messageType;
     private Command command;
     private String accountId;
+    private String token;
     private String payload;
     private long timestamp;
 
@@ -63,6 +64,14 @@ public class Request implements Serializable {
 
     public void setAccountId(String accountId) {
         this.accountId = accountId;
+    }
+
+    public String getToken() {
+        return token;
+    }
+
+    public void setToken(String token) {
+        this.token = token;
     }
 
     public String getPayload() {

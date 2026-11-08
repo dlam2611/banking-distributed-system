@@ -30,6 +30,13 @@ public class TransferHandler {
             return res;
         }
 
+        // Xác thực Session Token (Lỗi 13)
+        if (!service.SessionManager.getInstance().validateSession(request.getToken(), fromAccount.trim())) {
+            Response res = Response.error(request.getRequestId(), Status.UNAUTHORIZED, "Phiên đăng nhập không hợp lệ hoặc đã hết hạn!");
+            res.setServerNodeId(serverId);
+            return res;
+        }
+
         if (request.getPayload() == null || request.getPayload().trim().isEmpty()) {
             Response res = Response.error(request.getRequestId(), Status.INVALID_INPUT, "Payload chuyển tiền không được để trống!");
             res.setServerNodeId(serverId);
@@ -44,7 +51,8 @@ public class TransferHandler {
                 return res;
             }
 
-            ServiceResult result = transferService.transfer(fromAccount, dto);
+            // Truyền request.getRequestId() làm Idempotency Key chống trừ tiền 2 lần khi failover (Lỗi 17)
+            ServiceResult result = transferService.transfer(request.getRequestId(), fromAccount, dto);
             Response response;
             if (result.isSuccess()) {
                 response = Response.success(request.getRequestId(), result.getMessage(), result.getData());

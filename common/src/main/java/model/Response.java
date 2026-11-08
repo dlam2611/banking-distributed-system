@@ -13,6 +13,7 @@ public class Response implements Serializable {
     private Status status;
     private String message;
     private String data;
+    private String token;
     private String serverNodeId;
     private long timestamp;
 
@@ -79,6 +80,14 @@ public class Response implements Serializable {
 
     public void setData(String data) {
         this.data = data;
+    }
+
+    public String getToken() {
+        return token;
+    }
+
+    public void setToken(String token) {
+        this.token = token;
     }
 
     public String getServerNodeId() {

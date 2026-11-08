@@ -11,25 +11,56 @@ import protocol.Status;
 import util.JsonUtil;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 public class SocketClient {
 
-    private String host = "172.22.122.162";
-    private int primaryPort = 9000;
-    private int fallbackPort = 8080;
-    private int timeoutMs = 5000;
+    private String host;
+    private int primaryPort;
+    private int timeoutMs;
+    private String sessionToken;
+
+    // Persistent Socket connection (Lỗi 8)
+    private Socket persistentSocket;
+    private MessageWriter persistentWriter;
+    private MessageReader persistentReader;
+    private final Object socketLock = new Object();
 
     private static SocketClient instance;
 
-    public SocketClient() {}
+    public SocketClient() {
+        loadConfig();
+    }
 
     public SocketClient(String host, int port) {
+        loadConfig();
         this.host = host;
         this.primaryPort = port;
+    }
+
+    private void loadConfig() {
+        this.host = "127.0.0.1";
+        this.primaryPort = 9000;
+        this.timeoutMs = 5000;
+
+        try (InputStream in = getClass().getClassLoader().getResourceAsStream("client.properties")) {
+            if (in != null) {
+                java.util.Properties props = new java.util.Properties();
+                props.load(in);
+                this.host = props.getProperty("lb.host", this.host).trim();
+                this.primaryPort = Integer.parseInt(props.getProperty("lb.port", String.valueOf(this.primaryPort)).trim());
+                this.timeoutMs = Integer.parseInt(props.getProperty("timeout.ms", String.valueOf(this.timeoutMs)).trim());
+            } else {
+                System.err.println("[SocketClient] WARNING: client.properties not found! Using defaults.");
+            }
+        } catch (Exception e) {
+            System.err.println("[SocketClient] Failed to load client.properties: " + e.getMessage());
+        }
     }
 
     public static synchronized SocketClient getInstance() {
@@ -39,32 +70,27 @@ public class SocketClient {
         return instance;
     }
 
-
-
     public Response send(Request request) {
         if (request == null) {
             return Response.error(null, Status.INVALID_REQUEST, "Yêu cầu không được để trống!");
         }
 
+        // Tự động gắn Session Token vào request (Lỗi 13)
+        if (request.getToken() == null && this.sessionToken != null) {
+            request.setToken(this.sessionToken);
+        }
+
         try {
             return executeSocketCall(host, primaryPort, request);
-        } catch (IOException e1) {
-            System.out.println("Không thể kết nối Load Balancer tại " + host + ":" + primaryPort + " (" + e1.getMessage() + "). Đang thử kết nối trực tiếp Server " + host + ":" + fallbackPort + "...");
-
-            try {
-                return executeSocketCall(host, fallbackPort, request);
-            } catch (IOException e2) {
-                System.err.println("Lỗi kết nối tới cả Load Balancer và Server: " + e2.getMessage());
-                return Response.error(
-                        request.getRequestId(),
-                        Status.SERVER_UNAVAILABLE,
-                        "Không thể kết nối đến máy chủ ngân hàng! Vui lòng kiểm tra lại dịch vụ (Load Balancer hoặc Server)."
-                );
-            }
+        } catch (IOException e) {
+            System.err.println("Không thể kết nối Load Balancer tại " + host + ":" + primaryPort + ": " + e.getMessage());
+            return Response.error(
+                    request.getRequestId(),
+                    Status.SERVER_UNAVAILABLE,
+                    "Không thể kết nối đến máy chủ ngân hàng! Vui lòng kiểm tra lại dịch vụ."
+            );
         }
     }
-
-
 
     public Response login(String cccd, String password) {
         LoginDTO dto = new LoginDTO(cccd, password);
@@ -74,12 +100,16 @@ public class SocketClient {
         request.setAccountId(cccd);
         request.setPayload(payloadJson);
 
-        return send(request);
+        Response res = send(request);
+        if (res != null && res.getStatus() == Status.SUCCESS) {
+            if (res.getToken() != null && !res.getToken().trim().isEmpty()) {
+                this.sessionToken = res.getToken().trim();
+            }
+        }
+        return res;
     }
 
-
-
-    public Response register(dto.RegisterDTO dto) {
+    public Response register(RegisterDTO dto) {
         String payloadJson = JsonUtil.toJson(dto);
 
         Request request = new Request(Command.REGISTER, dto.getCccd());
@@ -88,8 +118,6 @@ public class SocketClient {
 
         return send(request);
     }
-
-
 
     public Response checkAccount(String targetAccount) {
         if (targetAccount == null || targetAccount.trim().isEmpty()) {
@@ -102,8 +130,6 @@ public class SocketClient {
         return send(request);
     }
 
-
-
     public Response transfer(String fromAccount, TransferDTO dto) {
         if (fromAccount == null || dto == null) {
             return Response.error(null, Status.INVALID_INPUT, "Thông tin chuyển tiền không hợp lệ!");
@@ -114,8 +140,6 @@ public class SocketClient {
         request.setPayload(payloadJson);
         return send(request);
     }
-
-
 
     public List<Transaction> getRecentTransactions(String accountId) {
         List<Transaction> list = new ArrayList<>();
@@ -149,22 +173,66 @@ public class SocketClient {
         return list;
     }
 
-    private Response executeSocketCall(String targetHost, int targetPort, Request request) throws IOException {
-        try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(targetHost, targetPort), timeoutMs);
-            socket.setSoTimeout(timeoutMs);
-
-            MessageWriter writer = new MessageWriter(socket.getOutputStream());
-            MessageReader reader = new MessageReader(socket.getInputStream());
-
-            writer.writeRequest(request);
-
-            Response response = reader.readResponse();
-            if (response == null) {
-                throw new IOException("Không nhận được phản hồi từ máy chủ!");
-            }
-            return response;
+    public void logout() {
+        if (this.sessionToken != null) {
+            Request request = new Request(Command.LOGOUT, "CLIENT");
+            request.setToken(this.sessionToken);
+            send(request);
+            this.sessionToken = null;
         }
+        closeConnection();
+    }
+
+    // Tái sử dụng kết nối TCP (Keep-Alive) chống overhead bắt tay 3 bước và cạn kiệt TIME_WAIT (Lỗi 8)
+    private Response executeSocketCall(String targetHost, int targetPort, Request request) throws IOException {
+        synchronized (socketLock) {
+            try {
+                ensureConnected(targetHost, targetPort);
+                persistentWriter.writeRequest(request);
+                Response response = persistentReader.readResponse();
+                if (response == null) {
+                    closeConnection();
+                    throw new IOException("Không nhận được phản hồi từ máy chủ!");
+                }
+                return response;
+            } catch (IOException e) {
+                closeConnection();
+                throw e;
+            }
+        }
+    }
+
+    private void ensureConnected(String targetHost, int targetPort) throws IOException {
+        if (persistentSocket == null || persistentSocket.isClosed() || !persistentSocket.isConnected()) {
+            persistentSocket = new Socket();
+            persistentSocket.setReuseAddress(true);
+            persistentSocket.setTcpNoDelay(true);
+            persistentSocket.connect(new InetSocketAddress(targetHost, targetPort), timeoutMs);
+            persistentSocket.setSoTimeout(timeoutMs);
+            persistentWriter = new MessageWriter(persistentSocket.getOutputStream());
+            persistentReader = new MessageReader(persistentSocket.getInputStream());
+        }
+    }
+
+    public void closeConnection() {
+        synchronized (socketLock) {
+            try {
+                if (persistentWriter != null) persistentWriter.close();
+                if (persistentReader != null) persistentReader.close();
+                if (persistentSocket != null && !persistentSocket.isClosed()) persistentSocket.close();
+            } catch (Exception ignored) {}
+            persistentSocket = null;
+            persistentWriter = null;
+            persistentReader = null;
+        }
+    }
+
+    public String getSessionToken() {
+        return sessionToken;
+    }
+
+    public void setSessionToken(String sessionToken) {
+        this.sessionToken = sessionToken;
     }
 
     public void setHost(String host) {
@@ -173,9 +241,5 @@ public class SocketClient {
 
     public void setPrimaryPort(int primaryPort) {
         this.primaryPort = primaryPort;
-    }
-
-    public void setFallbackPort(int fallbackPort) {
-        this.fallbackPort = fallbackPort;
     }
 }

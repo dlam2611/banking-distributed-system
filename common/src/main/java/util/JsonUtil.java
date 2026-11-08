@@ -33,6 +33,7 @@ public final class JsonUtil {
             appendField(sb, "messageType", r.getMessageType() != null ? r.getMessageType().name() : null, false);
             appendField(sb, "command", r.getCommand() != null ? r.getCommand().name() : null, false);
             appendField(sb, "accountId", r.getAccountId(), false);
+            appendField(sb, "token", r.getToken(), false);
             appendField(sb, "payload", r.getPayload(), false);
             sb.append(",\"timestamp\":").append(r.getTimestamp());
             sb.append("}");
@@ -47,6 +48,7 @@ public final class JsonUtil {
             appendField(sb, "status", r.getStatus() != null ? r.getStatus().name() : null, false);
             appendField(sb, "message", r.getMessage(), false);
             appendField(sb, "data", r.getData(), false);
+            appendField(sb, "token", r.getToken(), false);
             appendField(sb, "serverNodeId", r.getServerNodeId(), false);
             sb.append(",\"timestamp\":").append(r.getTimestamp());
             sb.append("}");
@@ -144,6 +146,7 @@ public final class JsonUtil {
             r.setMessageType(MessageType.fromString(map.get("messageType")));
             r.setCommand(Command.fromString(map.get("command")));
             r.setAccountId(map.get("accountId"));
+            r.setToken(map.get("token"));
             r.setPayload(map.get("payload"));
             if (map.get("timestamp") != null) {
                 try {
@@ -160,6 +163,7 @@ public final class JsonUtil {
             r.setStatus(Status.fromString(map.get("status")));
             r.setMessage(map.get("message"));
             r.setData(map.get("data"));
+            r.setToken(map.get("token"));
             r.setServerNodeId(map.get("serverNodeId"));
             if (map.get("timestamp") != null) {
                 try {
@@ -315,6 +319,17 @@ public final class JsonUtil {
                 map.put(key, unescapeJson(val));
             }
         }
+    }
+
+    public static String toTransactionListJson(java.util.List<Transaction> list) {
+        if (list == null || list.isEmpty()) return "[]";
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append(",");
+            sb.append(toJson(list.get(i)));
+        }
+        sb.append("]");
+        return sb.toString();
     }
 
     private static String escapeJson(String s) {

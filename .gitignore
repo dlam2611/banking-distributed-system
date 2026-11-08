@@ -1,6 +1,11 @@
 # Ignore docker-compose file containing credentials
 docker-compose.yml
 
+# Sensitive config files (use *.properties.example as templates)
+load-balancer/src/main/resources/config/server.properties
+server/src/main/resources/db.properties
+client/src/main/resources/client.properties
+
 # IDE & Build files
 target/
 .idea/

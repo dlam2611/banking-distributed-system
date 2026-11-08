@@ -14,24 +14,21 @@ public class ServerConfig {
 
     public ServerConfig() {
         Properties props = new Properties();
-        InputStream in = getClass().getResourceAsStream("/config/server.properties");
-        if (in == null) {
-            in = getClass().getResourceAsStream("/server.properties");
-        }
-        if (in == null) {
-            in = getClass().getClassLoader().getResourceAsStream("config/server.properties");
-        }
-        if (in != null) {
-            try (InputStream stream = in) {
-                props.load(stream);
-            } catch (Exception ignored) {}
+        try (InputStream in = getClass().getClassLoader().getResourceAsStream("config/server.properties")) {
+            if (in != null) {
+                props.load(in);
+            } else {
+                System.err.println("[ServerConfig] WARNING: config/server.properties not found! Using defaults.");
+            }
+        } catch (Exception e) {
+            System.err.println("[ServerConfig] Failed to load config/server.properties: " + e.getMessage());
         }
 
         this.port = Integer.parseInt(props.getProperty("port", "9000").trim());
         this.serverPort = Integer.parseInt(props.getProperty("server.port", "8080").trim());
 
 
-        String ips = props.getProperty("server.ips", "172.22.122.162,172.22.122.80,192.168.1.8").trim();
+        String ips = props.getProperty("server.ips", "192.168.72.162,192.168.72.80,192.168.1.8").trim();
         String[] ipArray = ips.split(",");
         for (int i = 0; i < ipArray.length; i++) {
             String item = ipArray[i].trim();

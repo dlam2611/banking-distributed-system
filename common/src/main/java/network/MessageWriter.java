@@ -20,8 +20,10 @@ public class MessageWriter implements AutoCloseable {
 
     public void writeRawMessage(String message) throws IOException {
         if (message == null) return;
+        // Đảm bảo toàn bộ message luôn nằm trên 1 dòng duy nhất để bảo vệ TCP framing
+        String singleLine = message.replace("\r\n", "\\n").replace("\r", "\\n").replace("\n", "\\n");
         synchronized (writeLock) {
-            writer.write(message);
+            writer.write(singleLine);
             writer.write("\n");
             writer.flush();
         }

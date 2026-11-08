@@ -16,6 +16,10 @@ public class Account implements Serializable {
     private BigDecimal balance;
     private String status;
     private LocalDateTime createdAt;
+    private int failedPinAttempts;
+    private LocalDateTime pinLockedUntil;
+    private int failedLoginAttempts;
+    private LocalDateTime loginLockedUntil;
 
     public Account() {
         this.balance = BigDecimal.ZERO;
@@ -107,6 +111,38 @@ public class Account implements Serializable {
 
     public void setCreatedAt(LocalDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public int getFailedPinAttempts() {
+        return failedPinAttempts;
+    }
+
+    public void setFailedPinAttempts(int failedPinAttempts) {
+        this.failedPinAttempts = failedPinAttempts;
+    }
+
+    public LocalDateTime getPinLockedUntil() {
+        return pinLockedUntil;
+    }
+
+    public void setPinLockedUntil(LocalDateTime pinLockedUntil) {
+        this.pinLockedUntil = pinLockedUntil;
+    }
+
+    public int getFailedLoginAttempts() {
+        return failedLoginAttempts;
+    }
+
+    public void setFailedLoginAttempts(int failedLoginAttempts) {
+        this.failedLoginAttempts = failedLoginAttempts;
+    }
+
+    public LocalDateTime getLoginLockedUntil() {
+        return loginLockedUntil;
+    }
+
+    public void setLoginLockedUntil(LocalDateTime loginLockedUntil) {
+        this.loginLockedUntil = loginLockedUntil;
     }
 
     @Override

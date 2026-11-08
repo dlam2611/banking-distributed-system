@@ -35,7 +35,8 @@ public final class PasswordUtil {
         }
 
 
-        return plainPassword.equals(storedPassword);
+        // Bắt buộc 100% mật khẩu và PIN phải được hash bằng BCrypt, loại bỏ hoàn toàn backdoor so sánh chuỗi thô
+        return false;
     }
 
 

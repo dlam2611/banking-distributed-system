@@ -1,0 +1,3 @@
+lb.host=127.0.0.1
+lb.port=9000
+timeout.ms=5000

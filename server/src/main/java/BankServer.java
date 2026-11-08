@@ -35,7 +35,37 @@ public class BankServer {
         String serverId = args.length > 0 ? args[0] : "server-1";
         int port = args.length > 1 ? Integer.parseInt(args[1]) : 8080;
 
-        ExecutorService threadPool = Executors.newCachedThreadPool();
+        // Bounded Thread Pool chống tràn RAM / OutOfMemory khi bị tấn công DDoS (Lỗi 7)
+        java.util.concurrent.ThreadPoolExecutor threadPool = new java.util.concurrent.ThreadPoolExecutor(
+                10,
+                150,
+                60L,
+                java.util.concurrent.TimeUnit.SECONDS,
+                new java.util.concurrent.LinkedBlockingQueue<>(500),
+                new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy()
+        );
+
+        // Khởi động tiến trình tự động đối soát và giải phóng giao dịch treo (Lỗi 19)
+        service.ReconciliationService reconciliationService = new service.ReconciliationService();
+        reconciliationService.start();
+
+        // Khởi động tiến trình tự động re-sync bù khi Primary Node hồi phục cho từng cụm Worker
+        repository.SyncRecoveryManager recoveryManager1 = new repository.SyncRecoveryManager(
+                repository.SyncReplicationRepository.getInstance().getWorker1Cluster()
+        );
+        recoveryManager1.startAutoRecoveryDaemon();
+
+        repository.SyncRecoveryManager recoveryManager2 = new repository.SyncRecoveryManager(
+                repository.SyncReplicationRepository.getInstance().getWorker2Cluster()
+        );
+        recoveryManager2.startAutoRecoveryDaemon();
+
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            recoveryManager1.stop();
+            recoveryManager2.stop();
+            reconciliationService.stop();
+            repository.DBConnection.shutdown();
+        }));
 
         try (ServerSocket serverSocket = new ServerSocket(port)) {
             System.out.println("Bank Server [" + serverId + "] listening on port " + port);
@@ -92,14 +122,18 @@ public class BankServer {
                         if (targetAcc == null || targetAcc.trim().isEmpty()) {
                             targetAcc = request.getPayload();
                         }
-                        List<Transaction> txList = transactionRepository.findRecentByAccount(targetAcc, 5);
-                        StringBuilder sb = new StringBuilder("[");
-                        for (int i = 0; i < txList.size(); i++) {
-                            if (i > 0) sb.append(",");
-                            sb.append(JsonUtil.toJson(txList.get(i)));
+
+                        // Kiểm tra quyền sở hữu chống lỗ hổng IDOR (Lỗi 9)
+                        if (!service.SessionManager.getInstance().validateSession(request.getToken(), targetAcc != null ? targetAcc.trim() : "")) {
+                            response = Response.error(request.getRequestId(), Status.UNAUTHORIZED, "Bạn không có quyền truy cập lịch sử tài khoản này!");
+                            response.setServerNodeId(serverId);
+                            break;
                         }
-                        sb.append("]");
-                        response = Response.success(request.getRequestId(), "Thành công", sb.toString());
+
+                        List<Transaction> txList = transactionRepository.findRecentByAccount(targetAcc, 5);
+                        // Sử dụng JsonUtil chuẩn thay vì ghép chuỗi thủ công (Lỗi 3)
+                        String txJson = JsonUtil.toTransactionListJson(txList);
+                        response = Response.success(request.getRequestId(), "Thành công", txJson);
                         response.setServerNodeId(serverId);
                         break;
 
@@ -109,6 +143,7 @@ public class BankServer {
                         break;
 
                     case LOGOUT:
+                        service.SessionManager.getInstance().invalidate(request.getToken());
                         response = Response.success(request.getRequestId(), "Đăng xuất thành công!", null);
                         response.setServerNodeId(serverId);
                         writer.writeResponse(response);
@@ -122,7 +157,8 @@ public class BankServer {
 
                 writer.writeResponse(response);
             }
-        } catch (IOException ignored) {
+        } catch (IOException e) {
+            System.err.println("[" + serverId + "] Đóng kết nối client " + clientAddr + ": " + e.getMessage());
         }
     }
 }

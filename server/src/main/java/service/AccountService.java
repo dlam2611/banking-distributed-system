@@ -79,7 +79,7 @@ public class AccountService {
 
 
             String hashedPassword = util.PasswordUtil.hashPassword(dto.getPassword());
-
+            String hashedPin = util.PasswordUtil.hashPassword(pin);
 
             Account account = new Account(
                     accountId,
@@ -87,7 +87,7 @@ public class AccountService {
                     cccd,
                     phone,
                     hashedPassword,
-                    pin,
+                    hashedPin,
                     BigDecimal.ZERO,
                     "ACTIVE",
                     LocalDateTime.now()
@@ -97,6 +97,9 @@ public class AccountService {
             if (!created) {
                 return ServiceResult.error(Status.INTERNAL_ERROR, "Không thể lưu tài khoản vào cơ sở dữ liệu!");
             }
+
+            // Đồng bộ sang Standby Node bằng Java thuần ngay khi tạo tài khoản thành công
+            repository.SyncReplicationRepository.getInstance().replicateCreateAccount(account);
 
 
             Account sanitized = sanitize(account);
@@ -137,12 +140,24 @@ public class AccountService {
                 return ServiceResult.error(Status.UNAUTHORIZED, "Số CCCD hoặc mật khẩu không chính xác!");
             }
 
+            // Kiểm tra chống tấn công Brute-Force mật khẩu
+            if (account.getLoginLockedUntil() != null && account.getLoginLockedUntil().isAfter(LocalDateTime.now())) {
+                return ServiceResult.error(Status.FORBIDDEN, "Tài khoản của bạn đang bị khóa do nhập sai mật khẩu quá 5 lần. Vui lòng thử lại sau!");
+            }
 
             boolean passwordValid = util.PasswordUtil.checkPassword(password, account.getPassword());
             if (!passwordValid) {
-                return ServiceResult.error(Status.UNAUTHORIZED, "Số CCCD hoặc mật khẩu không chính xác!");
+                int failed = account.getFailedLoginAttempts() + 1;
+                accountRepository.incrementFailedLogin(account.getAccountId());
+                if (failed >= 5) {
+                    accountRepository.lockLogin(account.getAccountId(), LocalDateTime.now().plusHours(24));
+                    return ServiceResult.error(Status.FORBIDDEN, "Bạn đã nhập sai mật khẩu 5 lần! Tài khoản bị tạm khóa 24 giờ.");
+                }
+                return ServiceResult.error(Status.UNAUTHORIZED, "Số CCCD hoặc mật khẩu không chính xác! Bạn còn " + (5 - failed) + " lần thử.");
             }
 
+            // Mật khẩu đúng -> Reset số lần nhập sai
+            accountRepository.resetFailedLogin(account.getAccountId());
 
             if (!util.PasswordUtil.isBCryptHash(account.getPassword())) {
                 try {
@@ -156,9 +171,11 @@ public class AccountService {
                 return ServiceResult.error(Status.FORBIDDEN, "Tài khoản của bạn đang bị khóa hoặc ngưng hoạt động!");
             }
 
+            // Cấp Session Token an toàn (Lỗi 13)
+            String token = SessionManager.getInstance().createSession(account.getAccountId());
 
             Account sanitized = sanitize(account);
-            return ServiceResult.success("Đăng nhập thành công!", JsonUtil.toJson(sanitized));
+            return ServiceResult.success("Đăng nhập thành công!", JsonUtil.toJson(sanitized), token);
 
         } catch (SQLException e) {
             System.err.println("Lỗi SQL khi đăng nhập: " + e.getMessage());

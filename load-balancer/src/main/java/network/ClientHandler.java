@@ -54,13 +54,16 @@ public class ClientHandler implements Runnable {
                     break;
                 }
             }
-        } catch (IOException ignored) {
+        } catch (IOException e) {
+            System.err.println("[ClientHandler] Client socket error (" + clientSocket.getRemoteSocketAddress() + "): " + e.getMessage());
         } finally {
             try {
                 if (!clientSocket.isClosed()) {
                     clientSocket.close();
                 }
-            } catch (IOException ignored) {}
+            } catch (IOException e) {
+                System.err.println("[ClientHandler] Error closing socket: " + e.getMessage());
+            }
         }
     }
 }

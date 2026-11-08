@@ -8,20 +8,30 @@ public class ServiceResult {
     private final Status status;
     private final String message;
     private final String data;
+    private final String token;
 
-    public ServiceResult(boolean success, Status status, String message, String data) {
+    public ServiceResult(boolean success, Status status, String message, String data, String token) {
         this.success = success;
         this.status = status;
         this.message = message;
         this.data = data;
+        this.token = token;
+    }
+
+    public ServiceResult(boolean success, Status status, String message, String data) {
+        this(success, status, message, data, null);
     }
 
     public static ServiceResult success(String message, String data) {
-        return new ServiceResult(true, Status.SUCCESS, message, data);
+        return new ServiceResult(true, Status.SUCCESS, message, data, null);
+    }
+
+    public static ServiceResult success(String message, String data, String token) {
+        return new ServiceResult(true, Status.SUCCESS, message, data, token);
     }
 
     public static ServiceResult error(Status status, String message) {
-        return new ServiceResult(false, status, message, null);
+        return new ServiceResult(false, status, message, null, null);
     }
 
     public boolean isSuccess() {
@@ -38,5 +48,9 @@ public class ServiceResult {
 
     public String getData() {
         return data;
+    }
+
+    public String getToken() {
+        return token;
     }
 }

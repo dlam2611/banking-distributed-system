@@ -39,6 +39,7 @@ public class LoginHandler {
             Response response;
             if (result.isSuccess()) {
                 response = Response.success(request.getRequestId(), result.getMessage(), result.getData());
+                response.setToken(result.getToken());
             } else {
                 response = Response.error(request.getRequestId(), result.getStatus(), result.getMessage());
             }

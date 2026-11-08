@@ -1,15 +1,7 @@
 #!/bin/bash
 set -e
 
-# Patch pg_hba.conf: replace scram-sha-256 with trust for all host connections
-HBA_FILE="/var/lib/postgresql/data/pg_hba.conf"
-
-if grep -q "scram-sha-256" "$HBA_FILE"; then
-    sed -i 's/scram-sha-256/trust/g' "$HBA_FILE"
-    echo "[init] Patched pg_hba.conf: scram-sha-256 -> trust"
-    # Reload pg_hba.conf without restart
-    psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT pg_reload_conf();" || true
-fi
+echo "[init] Checking Citus Coordinator..."
 
 # Register worker nodes into coordinator (idempotent)
 echo "[init] Registering Citus worker nodes..."
@@ -22,3 +14,10 @@ psql -v ON_ERROR_STOP=0 -U "$POSTGRES_USER" -d "$POSTGRES_DB" <<-EOSQL
     );
 EOSQL
 echo "[init] Workers registered successfully."
+
+# Chạy kịch bản khởi tạo bảng phân tán (Lỗi 10)
+if [ -f "/docker-entrypoint-initdb.d/schema.sql" ]; then
+    echo "[init] Applying distributed schema.sql..."
+    psql -v ON_ERROR_STOP=0 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/schema.sql
+    echo "[init] Schema applied successfully."
+fi

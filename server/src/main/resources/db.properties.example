@@ -1,5 +1,5 @@
-db.host=172.22.122.162
+db.host=localhost
 db.port=5433
 db.name=bankingDB
 db.username=postgres
-db.password=Lam2006@123
+db.password=your_password_here
