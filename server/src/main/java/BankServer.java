@@ -9,6 +9,7 @@ import network.MessageReader;
 import network.MessageWriter;
 import protocol.Command;
 import protocol.Status;
+import repository.DBConnection;
 import repository.TransactionRepository;
 import service.AccountService;
 import service.TransferService;
@@ -17,9 +18,17 @@ import util.JsonUtil;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.LinkedBlockingQueue;
 
 public class BankServer {
 
@@ -31,19 +40,19 @@ public class BankServer {
     private static final LoginHandler loginHandler = new LoginHandler(accountService);
     private static final TransferHandler transferHandler = new TransferHandler(transferService);
     private static final CheckAccountHandler checkAccountHandler = new CheckAccountHandler(accountService);
+
+    private static final ThreadPoolExecutor threadPool = new ThreadPoolExecutor(
+            10,
+            150,
+            60L,
+            TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(500),
+            new ThreadPoolExecutor.CallerRunsPolicy()
+    );
+
     public static void main(String[] args) {
         String serverId = args.length > 0 ? args[0] : "server-1";
         int port = args.length > 1 ? Integer.parseInt(args[1]) : 8080;
-
-        // Bounded Thread Pool chống tràn RAM / OutOfMemory khi bị tấn công DDoS (Lỗi 7)
-        java.util.concurrent.ThreadPoolExecutor threadPool = new java.util.concurrent.ThreadPoolExecutor(
-                10,
-                150,
-                60L,
-                java.util.concurrent.TimeUnit.SECONDS,
-                new java.util.concurrent.LinkedBlockingQueue<>(500),
-                new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy()
-        );
 
         // Khởi động tiến trình tự động đối soát và giải phóng giao dịch treo (Lỗi 19)
         service.ReconciliationService reconciliationService = new service.ReconciliationService();
@@ -155,10 +164,30 @@ public class BankServer {
                         break;
                 }
 
+                logAccess(clientAddr, serverId, request, response);
                 writer.writeResponse(response);
             }
         } catch (IOException e) {
             System.err.println("[" + serverId + "] Đóng kết nối client " + clientAddr + ": " + e.getMessage());
         }
+    }
+
+    private static void logAccess(String clientAddr, String serverId, Request request, Response response) {
+        threadPool.submit(() -> {
+            String sql = "INSERT INTO system_access_logs (log_id, client_ip, server_node, command, routing_key, status, message, created_at) " +
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+            try (Connection conn = DBConnection.getConnection();
+                 PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, UUID.randomUUID().toString());
+                ps.setString(2, clientAddr);
+                ps.setString(3, serverId);
+                ps.setString(4, request.getCommand() != null ? request.getCommand().name() : "UNKNOWN");
+                ps.setString(5, request.getRoutingKey() != null ? request.getRoutingKey() : "");
+                ps.setString(6, response.getStatus() != null ? response.getStatus().name() : "");
+                ps.setString(7, response.getMessage() != null ? response.getMessage() : "");
+                ps.setTimestamp(8, Timestamp.valueOf(LocalDateTime.now()));
+                ps.executeUpdate();
+            } catch (Exception ignored) {}
+        });
     }
 }
