@@ -72,7 +72,13 @@ public class AdminServerApplication {
         serverThread.setDaemon(false);
         serverThread.start();
 
-        // 5. Mở luôn giao diện Admin Console: chỉ cần chạy AdminServerApplication là có cả server + UI
+        // 5. Chờ cổng TCP thực sự lắng nghe rồi mới mở GUI (tránh "Connection refused" khi bấm quá sớm)
+        boolean portReady = waitForPort(port, 10000);
+        if (!portReady) {
+            System.err.println("[admin-server] Cổng " + port + " chưa sẵn sàng sau 10s; vẫn mở giao diện để xem trạng thái.");
+        }
+
+        // 6. Mở luôn giao diện Admin Console: chỉ cần chạy AdminServerApplication là có cả server + UI
         javax.swing.SwingUtilities.invokeLater(() -> {
             try {
                 for (javax.swing.UIManager.LookAndFeelInfo info : javax.swing.UIManager.getInstalledLookAndFeels()) {
@@ -94,5 +100,24 @@ public class AdminServerApplication {
                 System.err.println("[admin-server] Không mở được Admin Console: " + t.getMessage());
             }
         });
+    }
+
+    /** Chờ tới khi cổng TCP của admin server thực sự lắng nghe (tối đa timeoutMs). */
+    private static boolean waitForPort(int port, long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            try (java.net.Socket socket = new java.net.Socket()) {
+                socket.connect(new java.net.InetSocketAddress("127.0.0.1", port), 300);
+                return true;
+            } catch (Exception ignored) {
+                try {
+                    Thread.sleep(150L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+        }
+        return false;
     }
 }

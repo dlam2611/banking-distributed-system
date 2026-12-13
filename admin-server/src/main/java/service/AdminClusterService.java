@@ -147,8 +147,13 @@ public class AdminClusterService {
 
         String sql = buildSelectSql(nodeKey, tableName);
         String jdbcUrl = resolveNodeUrl(nodeKey);
+        // Worker primary cũng chạy Citus: nếu kết nối trực tiếp và dùng hàm phân mảnh thì worker lại
+        // tự sinh distributed query -> cố nối tới node khác bằng hostname mà không có mật khẩu
+        // ("fe_sendauth: no password supplied"). Vì vậy đọc worker primary QUA coordinator
+        // (coordinator có mật khẩu và sẽ lọc đúng shard của worker đó).
+        boolean viaCoordinator = "WORKER_1_PRIMARY".equals(nodeKey) || "WORKER_2_PRIMARY".equals(nodeKey);
 
-        try (Connection conn = AdminDB.connect(jdbcUrl);
+        try (Connection conn = viaCoordinator ? AdminDB.getConnection() : AdminDB.connect(jdbcUrl);
              PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
 

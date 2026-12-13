@@ -23,7 +23,7 @@ admin-server
  ├── handler/AdminCommandDispatcher # Command → service, validate token + phân quyền
  ├── network/AdminServer            # accept loop TCP (MessageReader/MessageWriter)
  ├── client/AdminClient             # client TCP cho console
- └── ui/AdminConsoleApplication     # giao diện Swing quản trị
+ └── ui/AdminConsoleFrame           # giao diện Swing quản trị (AdminServerApplication tự mở)
 ```
 
 ## Chạy
@@ -44,7 +44,7 @@ java -cp "target/classes;../common/target/classes;<dependencies>" AdminServerApp
 # hoặc chạy trực tiếp trong IDE: AdminServerApplication
 
 # 4. Console quản trị (Swing) — kết nối TCP tới admin server, không truy cập DB trực tiếp
-java -cp "..." ui.AdminConsoleApplication
+java -cp "..." AdminServerApplication   # vừa chạy server vừa mở giao diện
 ```
 
 Cấu hình: `admin-server/src/main/resources/admin-db.properties` (mẫu: `admin-db.properties.example`).
@@ -97,7 +97,7 @@ Kết quả chạy thực tế (12/2026):
 | Build `common`, `admin-server`, `server`, `client` | OK |
 | E2E toàn bộ chức năng admin (xác thực, tài khoản, giao dịch, log, cụm, tài khoản quản trị, đối soát, bảo mật) | **44/44 case PASS** |
 | `client.AdminClient` — tầng mạng của console | **12/12 case PASS** |
-| GUI Swing `ui.AdminConsoleApplication` | khởi động OK, đăng nhập `admin/admin123`, dashboard hiển thị 14 chỉ số + 7 tab |
+| GUI Swing (tự mở khi chạy `AdminServerApplication`) | khởi động OK, đăng nhập `admin/admin123`, dashboard hiển thị 14 chỉ số + 7 tab |
 
 Ngoài ra đã kiểm chứng: đồng bộ coordinator ↔ standby (kể cả kịch bản standby chết khi ghi, tự phục hồi
 và dọn bản ghi mồ côi), failover mức ứng dụng khi worker primary chết (đọc/ghi tiếp qua standby, tự đồng bộ

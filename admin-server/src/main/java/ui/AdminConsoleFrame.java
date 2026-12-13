@@ -313,10 +313,30 @@ public class AdminConsoleFrame extends JFrame {
             messageLabel.setText("Đang đăng nhập tới " + client.getEndpoint() + " ...");
 
             new Thread(() -> {
-                Response response = client.login(username, password);
+                Response response = null;
+                // Server có thể vừa khởi động: thử lại vài lần thay vì báo lỗi ngay
+                for (int attempt = 1; attempt <= 5; attempt++) {
+                    response = client.login(username, password);
+                    if (response != null) {
+                        break;
+                    }
+                    final int currentAttempt = attempt;
+                    SwingUtilities.invokeLater(() -> {
+                        messageLabel.setForeground(COLOR_MUTED);
+                        messageLabel.setText("Chưa kết nối được tới admin server, đang thử lại ("
+                                + currentAttempt + "/5)...");
+                    });
+                    try {
+                        Thread.sleep(700L);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+                final Response finalResponse = response;
                 SwingUtilities.invokeLater(() -> {
-                    if (response != null && response.getStatus() == Status.SUCCESS) {
-                        AdminUser user = JsonUtil.fromJson(response.getData(), AdminUser.class);
+                    if (finalResponse != null && finalResponse.getStatus() == Status.SUCCESS) {
+                        AdminUser user = JsonUtil.fromJson(finalResponse.getData(), AdminUser.class);
                         if (user == null) {
                             user = new AdminUser();
                             user.setUsername(username);
@@ -329,11 +349,12 @@ public class AdminConsoleFrame extends JFrame {
                     loginBtn.setEnabled(true);
                     exitBtn.setEnabled(true);
                     messageLabel.setForeground(COLOR_ERROR);
-                    if (response == null) {
-                        messageLabel.setText("Không nhận được phản hồi từ admin server!");
+                    if (finalResponse == null) {
+                        messageLabel.setText("Không kết nối được tới admin server " + client.getEndpoint()
+                                + ". Hãy chạy AdminServerApplication (nó tự mở giao diện này).");
                     } else {
-                        String msg = response.getMessage() != null ? response.getMessage()
-                                : ("Đăng nhập thất bại (" + response.getStatus() + ")");
+                        String msg = finalResponse.getMessage() != null ? finalResponse.getMessage()
+                                : ("Đăng nhập thất bại (" + finalResponse.getStatus() + ")");
                         messageLabel.setText(msg);
                     }
                 });
