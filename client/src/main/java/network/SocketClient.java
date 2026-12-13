@@ -1,5 +1,6 @@
 package network;
 
+import dto.CashDTO;
 import dto.LoginDTO;
 import dto.RegisterDTO;
 import dto.TransferDTO;
@@ -137,6 +138,36 @@ public class SocketClient {
         String payloadJson = JsonUtil.toJson(dto);
         Request request = new Request(Command.TRANSFER, fromAccount);
         request.setAccountId(fromAccount);
+        request.setPayload(payloadJson);
+        return send(request);
+    }
+
+    /**
+     * Nạp tiền vào tài khoản của chính người dùng (yêu cầu session token + mã PIN).
+     */
+    public Response deposit(String accountId, CashDTO dto) {
+        if (accountId == null || accountId.trim().isEmpty() || dto == null) {
+            return Response.error(null, Status.INVALID_INPUT, "Thông tin nạp tiền không hợp lệ!");
+        }
+        String cleanAcc = accountId.trim();
+        String payloadJson = JsonUtil.toJson(dto);
+        Request request = new Request(Command.DEPOSIT, cleanAcc);
+        request.setAccountId(cleanAcc);
+        request.setPayload(payloadJson);
+        return send(request);
+    }
+
+    /**
+     * Rút tiền khỏi tài khoản của chính người dùng (yêu cầu session token + mã PIN).
+     */
+    public Response withdraw(String accountId, CashDTO dto) {
+        if (accountId == null || accountId.trim().isEmpty() || dto == null) {
+            return Response.error(null, Status.INVALID_INPUT, "Thông tin rút tiền không hợp lệ!");
+        }
+        String cleanAcc = accountId.trim();
+        String payloadJson = JsonUtil.toJson(dto);
+        Request request = new Request(Command.WITHDRAW, cleanAcc);
+        request.setAccountId(cleanAcc);
         request.setPayload(payloadJson);
         return send(request);
     }

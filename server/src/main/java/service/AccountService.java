@@ -131,12 +131,39 @@ public class AccountService {
 
         try {
 
-            Account account = accountRepository.findByCccd(identifier);
-            if (account == null) {
+            Account account = null;
+            SQLException lookupError = null;
+
+            // Uu tien tra theo account_id (distribution column) -> chi cham 1 shard,
+            // khong bi loi khi mot worker khac dang chet.
+            try {
                 account = accountRepository.findById(identifier);
+            } catch (SQLException e) {
+                lookupError = e;
             }
 
             if (account == null) {
+                // Fallback: tra theo CCCD (quet nhieu shard).
+                try {
+                    account = accountRepository.findByCccd(identifier);
+                } catch (SQLException e) {
+                    // Failover: coordinator khong quet duoc da shard -> tim tren cac standby
+                    Account fromStandby = repository.FailoverManager.getInstance().findAccountByCccdOnStandbys(identifier);
+                    if (fromStandby != null) {
+                        account = fromStandby;
+                    } else if (lookupError != null) {
+                        throw lookupError;
+                    } else {
+                        throw e;
+                    }
+                }
+            }
+
+            if (account == null) {
+                if (lookupError != null) {
+                    // Khong the ket luan "sai mat khau" khi DB dang loi
+                    throw lookupError;
+                }
                 return ServiceResult.error(Status.UNAUTHORIZED, "Số CCCD hoặc mật khẩu không chính xác!");
             }
 
@@ -194,7 +221,14 @@ public class AccountService {
         try {
             Account account = accountRepository.findById(query);
             if (account == null) {
-                account = accountRepository.findByCccd(query);
+                try {
+                    account = accountRepository.findByCccd(query);
+                } catch (SQLException e) {
+                    account = repository.FailoverManager.getInstance().findAccountByCccdOnStandbys(query);
+                    if (account == null) {
+                        throw e;
+                    }
+                }
             }
 
             if (account == null) {

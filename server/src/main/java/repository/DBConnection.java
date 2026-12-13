@@ -27,7 +27,11 @@ public class DBConnection {
         String port = System.getenv().getOrDefault("DB_PORT", props.getProperty("db.port", "5433"));
         String dbName = System.getenv().getOrDefault("DB_NAME", props.getProperty("db.name", "bankingDB"));
         String user = System.getenv().getOrDefault("DB_USER", props.getProperty("db.username", "postgres"));
-        String password = System.getenv().getOrDefault("DB_PASSWORD", props.getProperty("db.password", "Lam2006@123"));
+        String password = System.getenv().getOrDefault("DB_PASSWORD", props.getProperty("db.password", ""));
+        if (password == null || password.isEmpty()) {
+            System.err.println("[DBConnection] Thiếu mật khẩu DB: hãy đặt biến môi trường DB_PASSWORD "
+                    + "hoặc db.password trong server/src/main/resources/db.properties.");
+        }
 
         String jdbcUrl = String.format("jdbc:postgresql://%s:%s/%s?targetServerType=primary&connectTimeout=5&socketTimeout=15", host, port, dbName);
 

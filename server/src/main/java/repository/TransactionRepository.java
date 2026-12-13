@@ -2,13 +2,16 @@ package repository;
 
 import model.Transaction;
 
+import java.math.BigDecimal;
 import java.sql.*;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public class TransactionRepository {
-
-
 
     public boolean save(Connection conn, Transaction tx) throws SQLException {
         String sql = "INSERT INTO transactions (transaction_id, from_account, to_account, amount, transaction_type, status, description, created_at) " +
@@ -30,21 +33,24 @@ public class TransactionRepository {
         }
     }
 
-    private final AccountRepository accountRepository = new AccountRepository();
-
-
-
-    public java.util.List<Transaction> findRecentByAccount(String accountId, int limit) {
-        java.util.List<Transaction> list = new java.util.ArrayList<>();
+    /**
+     * Lấy giao dịch gần đây của một tài khoản.
+     * Chỉ dùng 2 truy vấn (giao dịch + tên đối tác) thay vì N+1 như trước.
+     */
+    public List<Transaction> findRecentByAccount(String accountId, int limit) {
+        List<Transaction> list = new ArrayList<>();
         if (accountId == null || accountId.trim().isEmpty()) {
             return list;
         }
+        String cleanAccount = accountId.trim();
 
         String sql = "SELECT * FROM transactions WHERE from_account = ? OR to_account = ? ORDER BY created_at DESC LIMIT ?";
-        try (Connection conn = DBConnection.getConnection();
+        List<String> counterpartyIds = new ArrayList<>();
+
+        try (Connection conn = FailoverManager.getInstance().getConnection(cleanAccount);
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, accountId);
-            ps.setString(2, accountId);
+            ps.setString(1, cleanAccount);
+            ps.setString(2, cleanAccount);
             ps.setInt(3, limit > 0 ? limit : 10);
 
             try (ResultSet rs = ps.executeQuery()) {
@@ -56,23 +62,13 @@ public class TransactionRepository {
                     tx.setAmount(rs.getBigDecimal("amount"));
                     tx.setTransactionType(rs.getString("transaction_type"));
                     tx.setStatus(rs.getString("status"));
+                    tx.setDescription(rs.getString("description"));
 
-
-                    String counterpartyAcc = accountId.equals(tx.getFromAccount()) ? tx.getToAccount() : tx.getFromAccount();
-                    String personName = null;
-                    if (counterpartyAcc != null && !counterpartyAcc.trim().isEmpty()) {
-                        try {
-                            model.Account counterparty = accountRepository.findById(counterpartyAcc);
-                            if (counterparty != null && counterparty.getFullName() != null && !counterparty.getFullName().trim().isEmpty()) {
-                                personName = counterparty.getFullName();
-                            }
-                        } catch (Exception ignored) {}
-                    }
-
-                    if (personName != null) {
-                        tx.setDescription(personName);
-                    } else {
-                        tx.setDescription(rs.getString("description"));
+                    String counterpartyId = cleanAccount.equals(tx.getFromAccount())
+                            ? tx.getToAccount() : tx.getFromAccount();
+                    tx.setCounterpartyName(counterpartyId);
+                    if (counterpartyId != null && !counterpartyId.trim().isEmpty()) {
+                        counterpartyIds.add(counterpartyId);
                     }
 
                     Timestamp ts = rs.getTimestamp("created_at");
@@ -84,7 +80,128 @@ public class TransactionRepository {
             }
         } catch (SQLException e) {
             System.err.println("Lỗi truy vấn lịch sử giao dịch: " + e.getMessage());
+            return list;
+        }
+
+        // 1 truy vấn lấy tên tất cả đối tác
+        Map<String, String> names = findAccountNames(counterpartyIds);
+        for (Transaction tx : list) {
+            String name = names.get(tx.getCounterpartyName());
+            if (name != null && !name.trim().isEmpty()) {
+                tx.setCounterpartyName(name);
+            }
         }
         return list;
+    }
+
+    private Map<String, String> findAccountNames(List<String> accountIds) {
+        Map<String, String> names = new HashMap<>();
+        if (accountIds == null || accountIds.isEmpty()) {
+            return names;
+        }
+        List<String> unique = new ArrayList<>();
+        for (String id : accountIds) {
+            if (id != null && !id.trim().isEmpty() && !unique.contains(id)) {
+                unique.add(id);
+            }
+        }
+        if (unique.isEmpty()) {
+            return names;
+        }
+
+        StringBuilder sql = new StringBuilder("SELECT account_id, full_name FROM accounts WHERE account_id IN (");
+        for (int i = 0; i < unique.size(); i++) {
+            if (i > 0) sql.append(',');
+            sql.append('?');
+        }
+        sql.append(')');
+
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+            for (int i = 0; i < unique.size(); i++) {
+                ps.setString(i + 1, unique.get(i));
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    names.put(rs.getString("account_id"), rs.getString("full_name"));
+                }
+            }
+        } catch (SQLException e) {
+            // Failover: coordinator khong truy van duoc (worker primary chet) -> doc ten tu cac standby
+            for (WorkerNodeCluster cluster : standbyClusters()) {
+                try (Connection conn = cluster.getStandbyConnection();
+                     PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+                    for (int i = 0; i < unique.size(); i++) {
+                        ps.setString(i + 1, unique.get(i));
+                    }
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            names.put(rs.getString("account_id"), rs.getString("full_name"));
+                        }
+                    }
+                } catch (SQLException ignored) {
+                }
+            }
+            if (names.isEmpty()) {
+                System.err.println("Lỗi lấy tên đối tác giao dịch: " + e.getMessage());
+            }
+        }
+        return names;
+    }
+
+    private List<WorkerNodeCluster> standbyClusters() {
+        List<WorkerNodeCluster> clusters = new ArrayList<>();
+        try {
+            SyncReplicationRepository repo = SyncReplicationRepository.getInstance();
+            if (repo.getWorker1Cluster() != null) clusters.add(repo.getWorker1Cluster());
+            if (repo.getWorker2Cluster() != null) clusters.add(repo.getWorker2Cluster());
+        } catch (Exception ignored) {
+        }
+        return clusters;
+    }
+
+    /**
+     * Tổng số tiền đã chuyển/rút trong NGÀY của tài khoản (dùng để áp hạn mức ngày).
+     * Trả 0 nếu có lỗi DB để không chặn nhầm giao dịch.
+     */
+    public BigDecimal sumTodayOutgoing(String accountId) {
+        if (accountId == null || accountId.trim().isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        String sql = "SELECT COALESCE(SUM(amount), 0) AS total FROM transactions " +
+                     "WHERE from_account = ? AND status = 'SUCCESS' " +
+                     "AND transaction_type IN ('TRANSFER', 'WITHDRAW') " +
+                     "AND created_at >= CURRENT_DATE";
+        try (Connection conn = FailoverManager.getInstance().getConnection(accountId.trim());
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, accountId.trim());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    BigDecimal total = rs.getBigDecimal("total");
+                    return total != null ? total : BigDecimal.ZERO;
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("Lỗi tính hạn mức ngày: " + e.getMessage());
+        }
+        return BigDecimal.ZERO;
+    }
+
+    /** Dọn idempotency_keys cũ (mặc định 7 ngày) để bảng không phình vô hạn. */
+    public int deleteOldIdempotencyKeys(int days) {
+        if (days <= 0) {
+            return 0;
+        }
+        // Không dùng NOW() trong câu lệnh vì Citus không cho STABLE function với tham chiếu cột
+        // trên bảng phân mảnh; truyền mốc thời gian như một tham số.
+        String sql = "DELETE FROM idempotency_keys WHERE created_at < ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setTimestamp(1, Timestamp.valueOf(LocalDateTime.now().minusDays(days)));
+            return ps.executeUpdate();
+        } catch (SQLException e) {
+            System.err.println("Lỗi dọn idempotency_keys cũ: " + e.getMessage());
+            return 0;
+        }
     }
 }

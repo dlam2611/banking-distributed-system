@@ -44,3 +44,10 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
     CONSTRAINT pk_idempotency PRIMARY KEY (request_id, account_id)
 );
 
+-- 4. MARKER ĐỒNG BỘ CỦA MODULE ADMIN-SERVER (chống áp dụng lặp, idempotent)
+--    AdminSchemaInitializer cũng tự tạo nếu thiếu (volume cũ).
+CREATE TABLE IF NOT EXISTS admin_sync_applied (
+    sync_id VARCHAR(36) PRIMARY KEY,
+    applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+

@@ -1,0 +1,17 @@
+﻿db.host=127.0.0.1
+db.port=5433
+db.name=bankingDB
+db.username=postgres
+db.password=CHANGE_ME
+db.replication.enabled=true
+db.worker1.primary.port=5441
+db.worker1.standby.port=5442
+db.worker2.primary.port=5451
+db.worker2.standby.port=5452
+admin.server.host=127.0.0.1
+admin.server.port=8082
+admin.session.timeout.minutes=60
+admin.sync.retry.seconds=15
+admin.default.username=admin
+admin.default.password=admin123
+admin.default.fullname=System Administrator

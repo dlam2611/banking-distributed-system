@@ -56,3 +56,62 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_dist_partition WHERE logicalrelid = 'transact
 SELECT create_distributed_table('idempotency_keys', 'account_id', colocate_with => 'accounts')
 WHERE NOT EXISTS (SELECT 1 FROM pg_dist_partition WHERE logicalrelid = 'idempotency_keys'::regclass);
 
+-- =========================================================================
+-- 5. BẢNG CHO MODULE ADMIN-SERVER (CHỈ NẰM TRÊN COORDINATOR, KHÔNG PHÂN MẢNH)
+--    AdminSchemaInitializer cũng tự tạo nếu thiếu (volume cũ) - DDL ở đây idempotent.
+-- =========================================================================
+
+-- 5.1 TÀI KHOẢN QUẢN TRỊ
+CREATE TABLE IF NOT EXISTS admin_users (
+    admin_id VARCHAR(36) PRIMARY KEY,
+    username VARCHAR(64) UNIQUE NOT NULL,
+    password VARCHAR(255) NOT NULL,           -- BCrypt
+    full_name VARCHAR(100) NOT NULL,
+    role VARCHAR(20) NOT NULL DEFAULT 'ADMIN',
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_login_at TIMESTAMP NULL
+);
+
+-- 5.2 NHẬT KÝ THAO TÁC ADMIN
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+    log_id VARCHAR(36) PRIMARY KEY,
+    admin_id VARCHAR(36),
+    admin_username VARCHAR(64),
+    action VARCHAR(64) NOT NULL,
+    target VARCHAR(100),
+    detail TEXT,
+    status VARCHAR(20),
+    client_ip VARCHAR(64),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_logs (created_at DESC);
+
+-- 5.3 NHẬT KÝ TRUY CẬP HỆ THỐNG
+CREATE TABLE IF NOT EXISTS system_access_logs (
+    log_id VARCHAR(36) PRIMARY KEY,
+    client_ip VARCHAR(64),
+    server_node VARCHAR(64),
+    command VARCHAR(64),
+    routing_key VARCHAR(64),
+    status VARCHAR(32),
+    message TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_access_logs_created ON system_access_logs (created_at DESC);
+
+-- 5.4 OUTBOX ĐỒNG BỘ SANG STANDBY (mỗi thao tác ghi admin = 1 bản ghi PENDING)
+CREATE TABLE IF NOT EXISTS admin_sync_outbox (
+    sync_id VARCHAR(36) PRIMARY KEY,
+    operation VARCHAR(32) NOT NULL,
+    account_id VARCHAR(20),
+    target_cluster VARCHAR(20) NOT NULL,
+    payload TEXT,
+    status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+    attempts INT NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_sync_outbox_status ON admin_sync_outbox (status, created_at);
+

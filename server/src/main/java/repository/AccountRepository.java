@@ -28,9 +28,11 @@ public class AccountRepository {
     }
 
     public Account findById(String accountId) throws SQLException {
-        String sql = "SELECT account_id, full_name, cccd, phone, password, pin, balance, status, created_at " +
+        String sql = "SELECT account_id, full_name, cccd, phone, password, pin, balance, status, created_at, " +
+                     "failed_pin_attempts, pin_locked_until, failed_login_attempts, login_locked_until " +
                      "FROM accounts WHERE account_id = ?";
-        try (Connection conn = DBConnection.getConnection();
+        // Failover: nếu cụm chứa tài khoản đang lỗi primary -> đọc từ standby
+        try (Connection conn = FailoverManager.getInstance().getConnection(accountId);
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, accountId);
             try (ResultSet rs = ps.executeQuery()) {
@@ -43,7 +45,8 @@ public class AccountRepository {
     }
 
     public Account findByCccd(String cccd) throws SQLException {
-        String sql = "SELECT account_id, full_name, cccd, phone, password, pin, balance, status, created_at " +
+        String sql = "SELECT account_id, full_name, cccd, phone, password, pin, balance, status, created_at, " +
+                     "failed_pin_attempts, pin_locked_until, failed_login_attempts, login_locked_until " +
                      "FROM accounts WHERE cccd = ?";
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -129,7 +132,7 @@ public class AccountRepository {
 
     public boolean updatePassword(String accountId, String hashedPassword) throws SQLException {
         String sql = "UPDATE accounts SET password = ? WHERE account_id = ?";
-        try (Connection conn = DBConnection.getConnection();
+        try (Connection conn = FailoverManager.getInstance().getConnection(accountId);
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, hashedPassword);
             ps.setString(2, accountId);
@@ -139,7 +142,7 @@ public class AccountRepository {
 
     public void incrementFailedPin(String accountId) {
         String sql = "UPDATE accounts SET failed_pin_attempts = COALESCE(failed_pin_attempts, 0) + 1 WHERE account_id = ?";
-        try (Connection conn = DBConnection.getConnection();
+        try (Connection conn = FailoverManager.getInstance().getConnection(accountId);
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, accountId);
             ps.executeUpdate();
@@ -148,7 +151,7 @@ public class AccountRepository {
 
     public void resetFailedPin(String accountId) {
         String sql = "UPDATE accounts SET failed_pin_attempts = 0, pin_locked_until = NULL WHERE account_id = ?";
-        try (Connection conn = DBConnection.getConnection();
+        try (Connection conn = FailoverManager.getInstance().getConnection(accountId);
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, accountId);
             ps.executeUpdate();
@@ -157,7 +160,7 @@ public class AccountRepository {
 
     public void lockPin(String accountId, LocalDateTime until) {
         String sql = "UPDATE accounts SET pin_locked_until = ? WHERE account_id = ?";
-        try (Connection conn = DBConnection.getConnection();
+        try (Connection conn = FailoverManager.getInstance().getConnection(accountId);
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setTimestamp(1, Timestamp.valueOf(until));
             ps.setString(2, accountId);
@@ -167,7 +170,7 @@ public class AccountRepository {
 
     public void incrementFailedLogin(String accountId) {
         String sql = "UPDATE accounts SET failed_login_attempts = COALESCE(failed_login_attempts, 0) + 1 WHERE account_id = ? OR cccd = ?";
-        try (Connection conn = DBConnection.getConnection();
+        try (Connection conn = FailoverManager.getInstance().getConnection(accountId);
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, accountId);
             ps.setString(2, accountId);
@@ -177,7 +180,7 @@ public class AccountRepository {
 
     public void resetFailedLogin(String accountId) {
         String sql = "UPDATE accounts SET failed_login_attempts = 0, login_locked_until = NULL WHERE account_id = ? OR cccd = ?";
-        try (Connection conn = DBConnection.getConnection();
+        try (Connection conn = FailoverManager.getInstance().getConnection(accountId);
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, accountId);
             ps.setString(2, accountId);
@@ -187,7 +190,7 @@ public class AccountRepository {
 
     public void lockLogin(String accountId, LocalDateTime until) {
         String sql = "UPDATE accounts SET login_locked_until = ? WHERE account_id = ? OR cccd = ?";
-        try (Connection conn = DBConnection.getConnection();
+        try (Connection conn = FailoverManager.getInstance().getConnection(accountId);
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setTimestamp(1, Timestamp.valueOf(until));
             ps.setString(2, accountId);

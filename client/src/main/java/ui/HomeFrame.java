@@ -537,20 +537,20 @@ public class HomeFrame extends JFrame {
 
 
         row.add(createActionButton(
-                "Nạp / Quét QR",
+                "Nạp tiền",
                 VectorIcons.createQrIcon(20, new Color(2, 132, 199)),
                 new Color(224, 242, 254),
                 null,
-                () -> JOptionPane.showMessageDialog(this, "Mở máy ảnh quét mã VietQR chuyển khoản.", "Quét QR", JOptionPane.INFORMATION_MESSAGE)
+                () -> openCashScreen(true)
         ));
 
 
         row.add(createActionButton(
-                "Tiết kiệm",
-                VectorIcons.createPiggyBankIcon(20, new Color(2, 132, 199)),
+                "Rút tiền",
+                VectorIcons.createCardIcon(20, new Color(2, 132, 199)),
                 new Color(224, 242, 254),
-                "8.2%",
-                () -> JOptionPane.showMessageDialog(this, "Mở gói gửi tiết kiệm sinh lời 8.2%/năm.", "Tiết kiệm", JOptionPane.INFORMATION_MESSAGE)
+                null,
+                () -> openCashScreen(false)
         ));
 
 
@@ -960,6 +960,12 @@ public class HomeFrame extends JFrame {
     public void openTransferScreen() {
         TransferFrame tf = new TransferFrame(account, this);
         tf.setVisible(true);
+    }
+
+    /** Mở màn hình nạp tiền (isDeposit = true) hoặc rút tiền (isDeposit = false). */
+    public void openCashScreen(boolean isDeposit) {
+        CashFrame cf = new CashFrame(account, this, isDeposit);
+        cf.setVisible(true);
     }
 
     private void updateBalanceDisplay() {

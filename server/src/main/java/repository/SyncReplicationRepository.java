@@ -32,7 +32,7 @@ public class SyncReplicationRepository {
         String host = props.getProperty("db.host", "127.0.0.1");
         String dbName = props.getProperty("db.name", "bankingDB");
         String user = props.getProperty("db.username", "postgres");
-        String password = props.getProperty("db.password", "Lam2006@123");
+        String password = props.getProperty("db.password", "");
 
         int w1PrimaryPort = Integer.parseInt(props.getProperty("db.worker1.primary.port", "5441"));
         int w1StandbyPort = Integer.parseInt(props.getProperty("db.worker1.standby.port", "5442"));
@@ -79,6 +79,9 @@ public class SyncReplicationRepository {
     public void replicateCreateAccount(Account account) {
         if (!enabled || account == null) return;
         WorkerNodeCluster targetCluster = getTargetClusterForAccount(account.getAccountId());
+        if (FailoverManager.getInstance().isFailedOver(targetCluster.getClusterName())) {
+            return; // đang failover: dữ liệu đã được ghi trực tiếp vào standby
+        }
 
         try (Connection standbyConn = targetCluster.getStandbyConnection()) {
             standbyConn.setAutoCommit(false);
@@ -111,6 +114,9 @@ public class SyncReplicationRepository {
     public void replicateUpdateBalance(String accountId, BigDecimal amount, boolean isCredit) {
         if (!enabled || accountId == null || amount == null) return;
         WorkerNodeCluster targetCluster = getTargetClusterForAccount(accountId);
+        if (FailoverManager.getInstance().isFailedOver(targetCluster.getClusterName())) {
+            return; // đang failover: dữ liệu đã được ghi trực tiếp vào standby
+        }
 
         try (Connection standbyConn = targetCluster.getStandbyConnection()) {
             standbyConn.setAutoCommit(false);
@@ -142,7 +148,7 @@ public class SyncReplicationRepository {
         saveTxToStandby(clusterFrom, tx);
 
         WorkerNodeCluster clusterTo = getTargetClusterForAccount(tx.getToAccount());
-        if (clusterTo != clusterFrom) {
+        if (clusterTo != clusterFrom && !FailoverManager.getInstance().isFailedOver(clusterTo.getClusterName())) {
             // Giao dịch liên worker (Cross-worker) -> Đồng bộ bản sao sang cả 2 worker standby
             saveTxToStandby(clusterTo, tx);
         }

@@ -1,0 +1,75 @@
+import config.AdminConfig;
+import network.AdminServer;
+import repository.AdminDB;
+import repository.AdminSchemaInitializer;
+import service.AdminSyncRecoveryDaemon;
+
+/**
+ * Điểm khởi chạy admin server (default package, giống BankServer của module server).
+ *
+ * Thứ tự khởi động:
+ *   1. Đọc cấu hình (admin-db.properties + env override), cổng lấy từ arg[0] nếu có.
+ *   2. AdminSchemaInitializer.initialize() — tạo bảng + seed admin mặc định (không crash server).
+ *   3. AdminSyncRecoveryDaemon.start() — replay outbox PENDING định kỳ.
+ *   4. Đăng ký shutdown hook: daemon stop + AdminDB.shutdown().
+ *   5. AdminServer.start() — TCP accept loop.
+ */
+public class AdminServerApplication {
+
+    private static final int DEFAULT_ADMIN_PORT = 8082;
+
+    public static void main(String[] args) {
+        int port = DEFAULT_ADMIN_PORT;
+        try {
+            port = AdminConfig.getInstance().getAdminPort();
+        } catch (Exception e) {
+            System.err.println("[admin-server] Không đọc được cấu hình admin-db.properties: " + e.getMessage());
+            System.err.println("[admin-server] Sử dụng cổng mặc định " + DEFAULT_ADMIN_PORT + ".");
+        }
+
+        if (args != null && args.length > 0 && args[0] != null && !args[0].trim().isEmpty()) {
+            try {
+                port = Integer.parseInt(args[0].trim());
+            } catch (NumberFormatException e) {
+                System.err.println("[admin-server] Tham số cổng không hợp lệ [" + args[0]
+                        + "] - sử dụng cổng " + port + ".");
+            }
+        }
+
+        String serverId = "admin-server-" + port;
+        System.out.println("========================================================");
+        System.out.println("[admin-server] Khởi động máy chủ quản trị [" + serverId + "] trên cổng " + port + "...");
+        System.out.println("========================================================");
+
+        // 1. Khởi tạo schema coordinator + standby và seed tài khoản admin mặc định
+        AdminSchemaInitializer schemaInitializer = new AdminSchemaInitializer();
+        try {
+            schemaInitializer.initialize();
+        } catch (Exception e) {
+            System.err.println("[admin-server] Lỗi khởi tạo schema (server vẫn tiếp tục chạy): " + e.getMessage());
+        }
+
+        // 2. Tiến trình đồng bộ bù outbox PENDING → standby
+        AdminSyncRecoveryDaemon syncRecoveryDaemon = new AdminSyncRecoveryDaemon();
+        syncRecoveryDaemon.start();
+
+        // 2b. Tiến trình tự động đối soát + sửa lệch coordinator ↔ standby (accounts + transactions)
+        service.AdminReconcileDaemon reconcileDaemon = new service.AdminReconcileDaemon();
+        reconcileDaemon.start();
+
+        // 3. Dọn tài nguyên khi tắt server
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            System.out.println("[admin-server] Đang tắt máy chủ quản trị [" + serverId + "]...");
+            syncRecoveryDaemon.stop();
+            reconcileDaemon.stop();
+            AdminDB.shutdown();
+            System.out.println("[admin-server] Đã dọn dẹp tài nguyên admin server.");
+        }, "admin-server-shutdown"));
+
+        // 4. Mở cổng TCP và phục vụ console quản trị
+        AdminServer server = new AdminServer(serverId, port);
+        server.start();
+
+        System.out.println("[admin-server] Máy chủ quản trị [" + serverId + "] đã dừng.");
+    }
+}

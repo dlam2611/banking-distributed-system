@@ -5,7 +5,8 @@ docker-compose.yml
 load-balancer/src/main/resources/config/server.properties
 server/src/main/resources/db.properties
 client/src/main/resources/client.properties
-
+client/src/main/resources/admin-db.properties
+admin-server/src/main/resources/admin-db.properties
 # IDE & Build files
 target/
 .idea/

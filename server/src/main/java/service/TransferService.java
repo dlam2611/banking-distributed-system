@@ -21,6 +21,7 @@ public class TransferService {
 
     private final AccountRepository accountRepository;
     private final TransactionRepository transactionRepository;
+    private final CrossClusterTransferService crossClusterTransferService = new CrossClusterTransferService();
 
     public TransferService() {
         this.accountRepository = new AccountRepository();
@@ -75,6 +76,12 @@ public class TransferService {
         }
         String inputPin = dto.getPin().trim();
 
+        // Chuyển tiền LIÊN CỤM khi một cụm đang failover: không thể ACID giữa Citus và standby
+        // -> dùng cơ chế bù trừ (debit -> credit -> refund nếu lỗi, có daemon xử lý tiếp).
+        if (repository.FailoverManager.getInstance().isCrossClusterWithFailover(fromAccount, dto.getToAccount())) {
+            return crossClusterTransferService.transfer(requestId, fromAccount, dto);
+        }
+
         try {
             Account sender = accountRepository.findById(fromAccount);
             if (sender == null) {
@@ -118,6 +125,15 @@ public class TransferService {
                 return ServiceResult.error(Status.FORBIDDEN, "Tài khoản người nhận đang bị khóa, không thể nhận tiền!");
             }
 
+            // Hạn mức chuyển tiền theo ngày (500.000.000 VNĐ/ngày/tài khoản)
+            BigDecimal todayOutgoing = transactionRepository.sumTodayOutgoing(fromAccount);
+            BigDecimal dailyLimit = new BigDecimal("500000000");
+            if (todayOutgoing.add(amount).compareTo(dailyLimit) > 0) {
+                return ServiceResult.error(Status.INVALID_INPUT,
+                        "Vượt hạn mức chuyển tiền " + dailyLimit.toPlainString()
+                                + " VNĐ/ngày (hôm nay đã chuyển " + todayOutgoing.toPlainString() + " VNĐ)!");
+            }
+
         } catch (SQLException e) {
             System.err.println("Lỗi kiểm tra dữ liệu trước khi chuyển tiền: " + e.getMessage());
             return ServiceResult.error(Status.INTERNAL_ERROR, "Lỗi kết nối cơ sở dữ liệu: " + e.getMessage());
@@ -125,15 +141,24 @@ public class TransferService {
 
         Connection conn = null;
         try {
-            conn = DBConnection.getConnection();
+            // Failover: nếu cụm của một trong hai tài khoản đang lỗi primary -> dùng standby;
+            // nếu hai tài khoản khác cụm và một cụm lỗi -> không thể atomic => từ chối rõ ràng.
+            conn = repository.FailoverManager.getInstance().getConnectionForTransfer(fromAccount, toAccount);
+            if (conn == null) {
+                return ServiceResult.error(Status.SERVER_UNAVAILABLE,
+                        "Vùng dữ liệu của một trong hai tài khoản đang tạm thời không khả dụng (primary đang lỗi). "
+                                + "Vui lòng thử lại sau!");
+            }
+            String idemTable = repository.FailoverManager.getInstance().idempotencyTable(fromAccount);
             conn.setAutoCommit(false);
 
             // =====================================================================
             // BƯỚC 1: KIỂM TRA IDEMPOTENCY KEY CHỐNG TRỪ TIỀN 2 LẦN KHI RETRY (Lỗi 17)
             // =====================================================================
-            String checkKeySql = "SELECT status, response_payload FROM idempotency_keys WHERE request_id = ? FOR UPDATE";
+            String checkKeySql = "SELECT status, response_payload FROM " + idemTable + " WHERE request_id = ? AND account_id = ? FOR UPDATE";
             try (PreparedStatement psCheck = conn.prepareStatement(checkKeySql)) {
                 psCheck.setString(1, requestId);
+                psCheck.setString(2, fromAccount);
                 try (ResultSet rs = psCheck.executeQuery()) {
                     if (rs.next()) {
                         String prevStatus = rs.getString("status");
@@ -150,7 +175,7 @@ public class TransferService {
             }
 
             // Ghi nhận requestId ở trạng thái PENDING
-            String insertKeySql = "INSERT INTO idempotency_keys (request_id, account_id, command, status, created_at) VALUES (?, ?, 'TRANSFER', 'PENDING', NOW())";
+            String insertKeySql = "INSERT INTO " + idemTable + " (request_id, account_id, command, status, created_at) VALUES (?, ?, 'TRANSFER', 'PENDING', NOW())";
             try (PreparedStatement psInsert = conn.prepareStatement(insertKeySql)) {
                 psInsert.setString(1, requestId);
                 psInsert.setString(2, fromAccount);
@@ -208,10 +233,11 @@ public class TransferService {
             // =====================================================================
             // BƯỚC 4: CẬP NHẬT IDEMPOTENCY KEY SANG SUCCESS VÀ COMMIT
             // =====================================================================
-            String updateKeySql = "UPDATE idempotency_keys SET status = 'SUCCESS', response_payload = ? WHERE request_id = ?";
+            String updateKeySql = "UPDATE " + idemTable + " SET status = 'SUCCESS', response_payload = ? WHERE request_id = ? AND account_id = ?";
             try (PreparedStatement psUpd = conn.prepareStatement(updateKeySql)) {
                 psUpd.setString(1, JsonUtil.toJson(tx));
                 psUpd.setString(2, requestId);
+                psUpd.setString(3, fromAccount);
                 psUpd.executeUpdate();
             }
 

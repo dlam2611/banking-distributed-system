@@ -1,7 +1,9 @@
 import handler.CheckAccountHandler;
+import handler.DepositHandler;
 import handler.LoginHandler;
 import handler.RegisterHandler;
 import handler.TransferHandler;
+import handler.WithdrawHandler;
 import model.Request;
 import model.Response;
 import model.Transaction;
@@ -34,12 +36,15 @@ public class BankServer {
 
     private static final AccountService accountService = new AccountService();
     private static final TransferService transferService = new TransferService();
+    private static final service.CashService cashService = new service.CashService();
     private static final TransactionRepository transactionRepository = new TransactionRepository();
 
     private static final RegisterHandler registerHandler = new RegisterHandler(accountService);
     private static final LoginHandler loginHandler = new LoginHandler(accountService);
     private static final TransferHandler transferHandler = new TransferHandler(transferService);
     private static final CheckAccountHandler checkAccountHandler = new CheckAccountHandler(accountService);
+    private static final DepositHandler depositHandler = new DepositHandler(cashService);
+    private static final WithdrawHandler withdrawHandler = new WithdrawHandler(cashService);
 
     private static final ThreadPoolExecutor threadPool = new ThreadPoolExecutor(
             10,
@@ -58,6 +63,23 @@ public class BankServer {
         service.ReconciliationService reconciliationService = new service.ReconciliationService();
         reconciliationService.start();
 
+        // Khởi động bộ dò primary + failover sang standby (tự động chuyển vùng dữ liệu khi primary chết)
+        repository.FailoverManager.getInstance().start();
+
+        // Daemon hoàn tất / hoàn tiền các giao dịch chuyển tiền liên cụm bị treo
+        service.PendingTransferRecoveryDaemon pendingTransferDaemon = new service.PendingTransferRecoveryDaemon();
+        pendingTransferDaemon.start();
+
+        // Dọn session hết hạn + idempotency keys cũ (tránh phình dữ liệu theo thời gian)
+        service.SessionManager.getInstance().cleanupExpired();
+        try {
+            int removedKeys = new TransactionRepository().deleteOldIdempotencyKeys(7);
+            if (removedKeys > 0) {
+                System.out.println("[Maintenance] Đã dọn " + removedKeys + " idempotency key cũ (> 7 ngày).");
+            }
+        } catch (Exception ignored) {
+        }
+
         // Khởi động tiến trình tự động re-sync bù khi Primary Node hồi phục cho từng cụm Worker
         repository.SyncRecoveryManager recoveryManager1 = new repository.SyncRecoveryManager(
                 repository.SyncReplicationRepository.getInstance().getWorker1Cluster()
@@ -73,6 +95,8 @@ public class BankServer {
             recoveryManager1.stop();
             recoveryManager2.stop();
             reconciliationService.stop();
+            repository.FailoverManager.getInstance().stop();
+            pendingTransferDaemon.stop();
             repository.DBConnection.shutdown();
         }));
 
@@ -120,6 +144,14 @@ public class BankServer {
 
                     case TRANSFER:
                         response = transferHandler.handle(request, serverId);
+                        break;
+
+                    case DEPOSIT:
+                        response = depositHandler.handle(request, serverId);
+                        break;
+
+                    case WITHDRAW:
+                        response = withdrawHandler.handle(request, serverId);
                         break;
 
                     case CHECK_ACCOUNT:

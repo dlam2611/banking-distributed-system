@@ -14,6 +14,8 @@ public class Transaction implements Serializable {
     private String transactionType;
     private String status;
     private String description;
+    /** Tên đối tác (người nhận/người gửi) - chỉ dùng để hiển thị, không lưu DB. */
+    private String counterpartyName;
     private LocalDateTime createdAt;
 
     public Transaction() {
@@ -88,6 +90,14 @@ public class Transaction implements Serializable {
 
     public void setDescription(String description) {
         this.description = description;
+    }
+
+    public String getCounterpartyName() {
+        return counterpartyName;
+    }
+
+    public void setCounterpartyName(String counterpartyName) {
+        this.counterpartyName = counterpartyName;
     }
 
     public LocalDateTime getCreatedAt() {

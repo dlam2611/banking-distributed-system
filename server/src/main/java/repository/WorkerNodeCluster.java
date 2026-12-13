@@ -56,6 +56,10 @@ public class WorkerNodeCluster {
         return clusterName;
     }
 
+    public String getPrimaryUrl() {
+        return primaryUrl;
+    }
+
     public String getStandbyUrl() {
         return standbyUrl;
     }
