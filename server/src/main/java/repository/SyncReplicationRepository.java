@@ -144,13 +144,11 @@ public class SyncReplicationRepository {
      */
     public void replicateTransaction(Transaction tx) {
         if (!enabled || tx == null) return;
+        // Bang transactions phan manh theo from_account => ban ghi thuoc ve cum NGUOI GUI.
+        // Standby phai la ban sao dung cua primary cung cum, nen chi dong bo sang standby cum gui.
         WorkerNodeCluster clusterFrom = getTargetClusterForAccount(tx.getFromAccount());
-        saveTxToStandby(clusterFrom, tx);
-
-        WorkerNodeCluster clusterTo = getTargetClusterForAccount(tx.getToAccount());
-        if (clusterTo != clusterFrom && !FailoverManager.getInstance().isFailedOver(clusterTo.getClusterName())) {
-            // Giao dịch liên worker (Cross-worker) -> Đồng bộ bản sao sang cả 2 worker standby
-            saveTxToStandby(clusterTo, tx);
+        if (!FailoverManager.getInstance().isFailedOver(clusterFrom.getClusterName())) {
+            saveTxToStandby(clusterFrom, tx);
         }
     }
 

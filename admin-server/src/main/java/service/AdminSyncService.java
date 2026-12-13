@@ -333,6 +333,7 @@ public class AdminSyncService {
             int txChecked = 0;
             int txMissing = 0;
             int txInserted = 0;
+                int txPurged = 0;
             int purged = 0;
             String status;
             String detail;
@@ -398,6 +399,10 @@ public class AdminSyncService {
                 if (!scopeIds.isEmpty()) {
                     try {
                         List<Transaction> coordinatorTxs = transactionRepository.findByAccounts(scopeIds);
+                        // Standby phải là bản sao đúng của primary cùng cụm: transactions phân mảnh theo
+                        // from_account nên chỉ đồng bộ các giao dịch có from_account thuộc cụm này.
+                        Set<String> scopeIdSet = new HashSet<>(scopeIds);
+                        coordinatorTxs.removeIf(t -> t == null || !scopeIdSet.contains(t.getFromAccount()));
                         List<Transaction> standbyTxs = replicationRepository.loadStandbyTransactions(cluster);
                         Set<String> standbyKeys = new HashSet<>();
                         for (Transaction t : standbyTxs) {
@@ -439,6 +444,13 @@ public class AdminSyncService {
                                 + " Standby: " + e.getMessage() + ")");
                     }
 
+                    // ---- Dọn giao dịch thừa trên standby (standby phải là bản sao đúng của primary) ----
+                    try (Connection standbyConn = cluster.getStandbyConnection()) {
+                        txPurged = replicationRepository.deleteTransactionsNotIn(standbyConn, scopeIds);
+                    } catch (SQLException e) {
+                        System.err.println("[Replication] (Lỗi dọn giao dịch thừa " + cluster.getClusterName()
+                                + " Standby: " + e.getMessage() + ")");
+                    }
                     // ---- Dọn tài khoản mồ côi (không thuộc shard của cụm này) ----
                     try (Connection standbyConn = cluster.getStandbyConnection()) {
                         purged = replicationRepository.deleteAccountsNotIn(standbyConn, scopeIds);
@@ -457,7 +469,7 @@ public class AdminSyncService {
                         + (failed > 0 ? ", lỗi " + failed : "")
                         + ", còn lệch " + mismatched
                         + "; giao dịch kiểm tra " + txChecked + ", thiếu " + txMissing
-                        + ", đã bổ sung " + txInserted
+                        + ", đã bổ sung " + txInserted + ", dọn thừa " + txPurged
                         + "; dọn mồ côi " + purged;
                 System.out.println("[Replication] -> ĐỐI SOÁT " + cluster.getClusterName()
                         + " STANDBY: " + detail + "!");

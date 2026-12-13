@@ -63,6 +63,8 @@ public class CashFrame extends JFrame {
         add(createBody(), BorderLayout.CENTER);
 
         updateBalanceLabel();
+        // Doc so du THUC TE tu server ngay khi mo man hinh (khong dung cache UI)
+        new Thread(this::refreshAccountAndHome, "cash-refresh-balance").start();
     }
 
     private JPanel createHeader() {

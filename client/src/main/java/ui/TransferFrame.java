@@ -645,12 +645,17 @@ public class TransferFrame extends JFrame {
             return;
         }
 
-        if (account.getBalance() == null || account.getBalance().compareTo(amount) < 0) {
-            JOptionPane.showMessageDialog(this,
-                    "Số dư khả dụng không đủ để thực hiện giao dịch này!\n(Số dư hiện tại: " + formatCurrency(account.getBalance()) + ")",
-                    "Số dư không đủ",
-                    JOptionPane.WARNING_MESSAGE);
-            return;
+        // Kiem tra so du THUC TE lay tu server (khong dung so du cache tren giao dien)
+        BigDecimal actualBalance = fetchActualBalance();
+        if (actualBalance != null) {
+            account.setBalance(actualBalance);
+            if (actualBalance.compareTo(amount) < 0) {
+                JOptionPane.showMessageDialog(this,
+                        "So du kha dung khong du de thuc hien giao dich nay!\n(So du thuc te: " + formatCurrency(actualBalance) + ")",
+                        "So du khong du",
+                        JOptionPane.WARNING_MESSAGE);
+                return;
+            }
         }
 
 
@@ -691,8 +696,12 @@ public class TransferFrame extends JFrame {
                     Response response = get();
                     if (response != null && response.getStatus() == Status.SUCCESS) {
 
-                        BigDecimal newBalance = account.getBalance().subtract(finalAmount);
-                        account.setBalance(newBalance);
+                        BigDecimal freshBalance = fetchActualBalance();
+                        if (freshBalance != null) {
+                            account.setBalance(freshBalance);
+                        } else if (account.getBalance() != null) {
+                            account.setBalance(account.getBalance().subtract(finalAmount));
+                        }
 
 
                         if (parentHome != null) {
@@ -839,6 +848,23 @@ public class TransferFrame extends JFrame {
         return row;
     }
 
+    /** Lay so du THUC TE tu server de kiem tra/hien thi (khong dung cache UI). */
+    private BigDecimal fetchActualBalance() {
+        try {
+            if (account == null || account.getAccountId() == null) {
+                return null;
+            }
+            Response res = socketClient.checkAccount(account.getAccountId());
+            if (res != null && res.getStatus() == Status.SUCCESS && res.getData() != null) {
+                Account fresh = JsonUtil.fromJson(res.getData(), Account.class);
+                if (fresh != null && fresh.getBalance() != null) {
+                    return fresh.getBalance();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
     private BigDecimal parseAmountInput() {
         String text = amountField.getText().trim()
                 .replaceAll("[^0-9.]", "");

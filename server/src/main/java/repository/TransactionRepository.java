@@ -38,17 +38,42 @@ public class TransactionRepository {
      * Chỉ dùng 2 truy vấn (giao dịch + tên đối tác) thay vì N+1 như trước.
      */
     public List<Transaction> findRecentByAccount(String accountId, int limit) {
-        List<Transaction> list = new ArrayList<>();
         if (accountId == null || accountId.trim().isEmpty()) {
-            return list;
+            return new ArrayList<>();
         }
         String cleanAccount = accountId.trim();
 
-        String sql = "SELECT * FROM transactions WHERE from_account = ? OR to_account = ? ORDER BY created_at DESC LIMIT ?";
         List<String> counterpartyIds = new ArrayList<>();
+        List<Transaction> list;
+        try (Connection conn = FailoverManager.getInstance().getConnection(cleanAccount)) {
+            list = queryRecent(conn, cleanAccount, limit, counterpartyIds);
+        } catch (SQLException e) {
+            // Một worker primary khác đang chết -> câu quét đa shard thất bại.
+            // Fallback: đọc từ standby của cụm chứa tài khoản.
+            list = queryRecentFromStandby(cleanAccount, limit, counterpartyIds);
+            if (list.isEmpty()) {
+                System.err.println("Lỗi truy vấn lịch sử giao dịch: " + e.getMessage());
+                return list;
+            }
+        }
 
-        try (Connection conn = FailoverManager.getInstance().getConnection(cleanAccount);
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        // 1 truy vấn lấy tên tất cả đối tác
+        Map<String, String> names = findAccountNames(counterpartyIds);
+        for (Transaction tx : list) {
+            String name = names.get(tx.getCounterpartyName());
+            if (name != null && !name.trim().isEmpty()) {
+                tx.setCounterpartyName(name);
+            }
+        }
+        return list;
+    }
+
+    /** Đọc giao dịch gần đây của tài khoản trên một connection cho trước. */
+    private List<Transaction> queryRecent(Connection conn, String cleanAccount, int limit,
+                                         List<String> counterpartyIds) throws SQLException {
+        List<Transaction> list = new ArrayList<>();
+        String sql = "SELECT * FROM transactions WHERE from_account = ? OR to_account = ? ORDER BY created_at DESC LIMIT ?";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, cleanAccount);
             ps.setString(2, cleanAccount);
             ps.setInt(3, limit > 0 ? limit : 10);
@@ -78,24 +103,25 @@ public class TransactionRepository {
                     list.add(tx);
                 }
             }
-        } catch (SQLException e) {
-            System.err.println("Lỗi truy vấn lịch sử giao dịch: " + e.getMessage());
-            return list;
-        }
-
-        // 1 truy vấn lấy tên tất cả đối tác
-        Map<String, String> names = findAccountNames(counterpartyIds);
-        for (Transaction tx : list) {
-            String name = names.get(tx.getCounterpartyName());
-            if (name != null && !name.trim().isEmpty()) {
-                tx.setCounterpartyName(name);
-            }
         }
         return list;
     }
 
-    private Map<String, String> findAccountNames(List<String> accountIds) {
-        Map<String, String> names = new HashMap<>();
+    /** Fallback: đọc từ standby của cụm chứa tài khoản khi coordinator không quét được đa shard. */
+    private List<Transaction> queryRecentFromStandby(String cleanAccount, int limit, List<String> counterpartyIds) {
+        WorkerNodeCluster cluster = FailoverManager.getInstance().clusterFor(cleanAccount);
+        if (cluster == null) {
+            return new ArrayList<>();
+        }
+        try (Connection standby = cluster.getStandbyConnection()) {
+            return queryRecent(standby, cleanAccount, limit, counterpartyIds);
+        } catch (SQLException e) {
+            System.err.println("Lỗi đọc lịch sử từ standby: " + e.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
+    private Map<String, String> findAccountNames(List<String> accountIds) {        Map<String, String> names = new HashMap<>();
         if (accountIds == null || accountIds.isEmpty()) {
             return names;
         }

@@ -126,6 +126,8 @@ public class CrossClusterTransferService {
             // BƯỚC 3: FINALIZE
             finalizeStep(pending);
             pendingRepository.updateStatus(pending.getTransferId(), PendingTransfer.STATUS_DONE, null);
+            // Đồng bộ giao dịch sang các standby còn sống để lịch sử bên standby cũng có dữ liệu
+            replicateToStandbys(pending);
 
             return ServiceResult.success(
                     "Chuyển thành công " + pending.getAmount().toPlainString()
@@ -166,6 +168,8 @@ public class CrossClusterTransferService {
                     throw new SQLException("Không ghi được lịch sử giao dịch");
                 }
                 conn.commit();
+                // Đồng bộ số dư sang standby của cụm người gửi (nếu cụm đó đang khỏe)
+                replicateDelta(pending.getFromAccount(), pending.getAmount(), false);
             } catch (SQLException | InsufficientFundsException e) {
                 try {
                     conn.rollback();
@@ -195,6 +199,8 @@ public class CrossClusterTransferService {
                     throw new SQLException("Không cộng được tiền cho tài khoản nhận");
                 }
                 conn.commit();
+                // Đồng bộ số dư sang standby của cụm người nhận (nếu cụm đó đang khỏe)
+                replicateDelta(pending.getToAccount(), pending.getAmount(), true);
             } catch (SQLException e) {
                 try {
                     conn.rollback();
@@ -261,6 +267,26 @@ public class CrossClusterTransferService {
     }
 
     // ------------------------------------------------------------------ helpers
+    /** Đồng bộ delta số dư sang standby (bỏ qua nếu cụm đó đang failover: đã ghi trực tiếp vào standby). */
+    private void replicateDelta(String accountId, java.math.BigDecimal amount, boolean isCredit) {
+        try {
+            if (!failoverManager.isFailedOverAccount(accountId)) {
+                repository.SyncReplicationRepository.getInstance().replicateUpdateBalance(accountId, amount, isCredit);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Đồng bộ bản ghi giao dịch sang standby của cụm NGƯỜI GỬI (standby phải khớp primary cùng cụm).
+     */
+    private void replicateToStandbys(PendingTransfer pending) {
+        try {
+            repository.SyncReplicationRepository.getInstance().replicateTransaction(buildTransaction(pending));
+        } catch (Exception ignored) {
+        }
+    }
+
     private boolean isStepApplied(PendingTransfer pending, String step) {
         try (Connection conn = failoverManager.getConnection(
                 "DEBIT".equals(step) || "REFUND".equals(step) ? pending.getFromAccount() : pending.getToAccount())) {

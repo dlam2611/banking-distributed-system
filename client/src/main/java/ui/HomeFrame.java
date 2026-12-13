@@ -668,6 +668,17 @@ public class HomeFrame extends JFrame {
         title.setFont(new Font(Theme.FONT_FAMILY, Font.BOLD, 16));
         title.setForeground(Theme.TEXT_PRIMARY);
 
+        JLabel reloadHistory = new JLabel("Tải lại ⟳");
+        reloadHistory.setFont(new Font(Theme.FONT_FAMILY, Font.BOLD, 12));
+        reloadHistory.setForeground(Theme.TEXT_MUTED);
+        reloadHistory.setCursor(Theme.HAND_CURSOR);
+        reloadHistory.setToolTipText("Tải lại số dư và lịch sử giao dịch từ server");
+        reloadHistory.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                refreshBalanceAndTransactions();
+            }
+        });
         JLabel viewAll = new JLabel("Xem tất cả ›");
         viewAll.setFont(new Font(Theme.FONT_FAMILY, Font.BOLD, 12));
         viewAll.setForeground(Theme.PRIMARY);
@@ -679,8 +690,13 @@ public class HomeFrame extends JFrame {
             }
         });
 
+        JPanel headerRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
+        headerRight.setOpaque(false);
+        headerRight.add(reloadHistory);
+        headerRight.add(viewAll);
+
         headerRow.add(title, BorderLayout.WEST);
-        headerRow.add(viewAll, BorderLayout.EAST);
+        headerRow.add(headerRight, BorderLayout.EAST);
         section.add(headerRow);
 
         section.add(Box.createVerticalStrut(8));

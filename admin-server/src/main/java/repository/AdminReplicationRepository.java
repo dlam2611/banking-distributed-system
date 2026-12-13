@@ -362,6 +362,25 @@ public class AdminReplicationRepository {
     }
 
     /** Dọn tài khoản "mồ côi" trên standby (không thuộc phạm vi shard của cụm này). */
+    /** Xoa cac giao dich tren standby khong thuoc pham vi cum (dam bao standby = ban sao primary). */
+    public int deleteTransactionsNotIn(Connection standbyConn, java.util.Collection<String> keepFromAccounts) throws SQLException {
+        if (keepFromAccounts == null || keepFromAccounts.isEmpty()) {
+            return 0;
+        }
+        StringBuilder sb = new StringBuilder("DELETE FROM transactions WHERE from_account NOT IN (");
+        for (int i = 0; i < keepFromAccounts.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append('?');
+        }
+        sb.append(')');
+        try (PreparedStatement ps = standbyConn.prepareStatement(sb.toString())) {
+            int idx = 1;
+            for (String id : keepFromAccounts) {
+                ps.setString(idx++, id);
+            }
+            return ps.executeUpdate();
+        }
+    }
     public int deleteAccountsNotIn(Connection standbyConn, java.util.Collection<String> keepIds) throws SQLException {
         if (keepIds == null || keepIds.isEmpty()) {
             return 0;
