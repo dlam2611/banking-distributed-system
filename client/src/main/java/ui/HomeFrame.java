@@ -29,11 +29,14 @@ import java.awt.event.WindowEvent;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.Icon;
+import javax.swing.JButton;
+import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
@@ -50,7 +53,6 @@ public class HomeFrame extends JFrame {
     private JLabel eyeToggleLabel;
     private CardPanel transactionsCard;
 
-    private javax.swing.Timer autoSyncTimer;
     private JPanel notificationBanner;
     private JLabel notifTitleLabel;
     private JLabel notifDescLabel;
@@ -71,9 +73,7 @@ public class HomeFrame extends JFrame {
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent e) {
-                if (autoSyncTimer != null) {
-                    autoSyncTimer.stop();
-                }
+                // Không còn tác vụ nền tự động; đóng cửa sổ là thoát.
             }
         });
 
@@ -140,9 +140,6 @@ public class HomeFrame extends JFrame {
 
 
         loadTransactionsFromBackend();
-
-
-        startRealtimeSync();
     }
 
 
@@ -508,9 +505,29 @@ public class HomeFrame extends JFrame {
         expDate.setForeground(Color.WHITE);
         expDate.setAlignmentX(Component.RIGHT_ALIGNMENT);
 
+        JLabel refreshLbl = new JLabel("Làm mới số dư ⟳");
+        refreshLbl.setFont(new Font(Theme.FONT_FAMILY, Font.BOLD, 10));
+        refreshLbl.setForeground(new Color(255, 255, 255, 235));
+        refreshLbl.setCursor(Theme.HAND_CURSOR);
+        refreshLbl.setAlignmentX(Component.RIGHT_ALIGNMENT);
+        refreshLbl.setToolTipText("Cập nhật lại số dư và giao dịch mới nhất");
+        refreshLbl.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                refreshBalanceAndTransactions();
+            }
+        });
+
         expirePanel.add(expTitle);
         expirePanel.add(expDate);
-        bottomRow.add(expirePanel, BorderLayout.EAST);
+
+        JPanel rightPanel = new JPanel();
+        rightPanel.setLayout(new BoxLayout(rightPanel, BoxLayout.Y_AXIS));
+        rightPanel.setOpaque(false);
+        rightPanel.add(refreshLbl);
+        rightPanel.add(Box.createVerticalStrut(4));
+        rightPanel.add(expirePanel);
+        bottomRow.add(rightPanel, BorderLayout.EAST);
 
         card.add(bottomRow, BorderLayout.SOUTH);
 
@@ -658,10 +675,7 @@ public class HomeFrame extends JFrame {
         viewAll.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
-                JOptionPane.showMessageDialog(HomeFrame.this,
-                        "Mở toàn bộ danh sách lịch sử sao kê chi tiết.",
-                        "Lịch sử giao dịch",
-                        JOptionPane.INFORMATION_MESSAGE);
+                showAllTransactionsDialog();
             }
         });
 
@@ -717,23 +731,7 @@ public class HomeFrame extends JFrame {
         if (list != null && !list.isEmpty()) {
             int displayCount = Math.min(list.size(), 5);
             for (int i = 0; i < displayCount; i++) {
-                Transaction tx = list.get(i);
-                boolean isOutgoing = account.getAccountId() != null && account.getAccountId().equals(tx.getFromAccount());
-
-                Icon icon = isOutgoing ? VectorIcons.createUserIcon(17, new Color(220, 38, 38))
-                        : VectorIcons.createBuildingIcon(18, new Color(5, 150, 105));
-                Color iconBg = isOutgoing ? new Color(254, 226, 226) : new Color(209, 250, 229);
-
-                String title = tx.getDescription() != null && !tx.getDescription().trim().isEmpty()
-                        ? tx.getDescription().trim()
-                        : (isOutgoing ? "Chuyển tiền đến " + (tx.getToAccount() != null ? tx.getToAccount() : "---")
-                        : "Nhận tiền từ " + (tx.getFromAccount() != null ? tx.getFromAccount() : "---"));
-
-                String subtitle = formatDateTime(tx.getCreatedAt());
-                String amountStr = (isOutgoing ? "-" : "+") + formatAmount(tx.getAmount()) + " đ";
-                Color amountColor = isOutgoing ? Theme.TEXT_PRIMARY : new Color(5, 150, 105);
-
-                transactionsCard.add(createTransactionItem(icon, iconBg, title, subtitle, amountStr, amountColor));
+                transactionsCard.add(createTransactionRow(list.get(i)));
                 if (i < displayCount - 1) {
                     transactionsCard.add(createDivider());
                 }
@@ -751,6 +749,129 @@ public class HomeFrame extends JFrame {
 
         transactionsCard.revalidate();
         transactionsCard.repaint();
+    }
+
+    /** Dựng 1 dòng giao dịch (dùng cho cả danh sách gần đây và cửa sổ "Xem tất cả"). */
+    private JPanel createTransactionRow(Transaction tx) {
+        String txType = tx.getTransactionType() != null ? tx.getTransactionType().toUpperCase() : "";
+        boolean isDeposit = "DEPOSIT".equals(txType) || "ADMIN_CREDIT".equals(txType) || "CREDIT".equals(txType);
+        boolean isWithdraw = "WITHDRAW".equals(txType) || "ADMIN_DEBIT".equals(txType) || "DEBIT".equals(txType);
+        boolean isIncoming;
+        if (isDeposit) {
+            isIncoming = true;                       // Nạp tiền: TIỀN VÀO
+        } else if (isWithdraw) {
+            isIncoming = false;                      // Rút tiền: TIỀN RA
+        } else {
+            // Chuyển tiền: vào nếu mình là người nhận
+            String me = account != null ? account.getAccountId() : null;
+            isIncoming = me != null
+                    && me.equals(tx.getToAccount())
+                    && !me.equals(tx.getFromAccount());
+        }
+        boolean isOutgoing = !isIncoming;
+
+        Icon icon = isOutgoing ? VectorIcons.createUserIcon(17, new Color(220, 38, 38))
+                : VectorIcons.createBuildingIcon(18, new Color(5, 150, 105));
+        Color iconBg = isOutgoing ? new Color(254, 226, 226) : new Color(209, 250, 229);
+
+        String title = tx.getDescription() != null && !tx.getDescription().trim().isEmpty()
+                ? tx.getDescription().trim()
+                : (isOutgoing ? "Chuyển tiền đến " + (tx.getToAccount() != null ? tx.getToAccount() : "---")
+                : "Nhận tiền từ " + (tx.getFromAccount() != null ? tx.getFromAccount() : "---"));
+
+        String subtitle = formatDateTime(tx.getCreatedAt());
+        String amountStr = (isOutgoing ? "-" : "+") + formatAmount(tx.getAmount()) + " đ";
+        Color amountColor = isOutgoing ? Theme.TEXT_PRIMARY : new Color(5, 150, 105);
+
+        return createTransactionItem(icon, iconBg, title, subtitle, amountStr, amountColor);
+    }
+
+    /** Mở cửa sổ xem toàn bộ lịch sử giao dịch của tài khoản. */
+    private void showAllTransactionsDialog() {
+        JDialog dialog = new JDialog(this, "Lịch sử giao dịch", true);
+        dialog.setSize(430, 620);
+        dialog.setLocationRelativeTo(this);
+        dialog.getContentPane().setBackground(Theme.BACKGROUND);
+
+        JPanel content = new JPanel();
+        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+        content.setBackground(Theme.BACKGROUND);
+        content.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+
+        JLabel loading = new JLabel("Đang tải lịch sử giao dịch...");
+        loading.setFont(new Font(Theme.FONT_FAMILY, Font.PLAIN, 12));
+        loading.setForeground(Theme.TEXT_MUTED);
+        loading.setAlignmentX(Component.CENTER_ALIGNMENT);
+        content.add(Box.createVerticalStrut(20));
+        content.add(loading);
+
+        JScrollPane scrollPane = new JScrollPane(content);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
+        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
+        scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+
+        JButton closeBtn = new JButton("Đóng");
+        closeBtn.addActionListener(e -> dialog.dispose());
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.CENTER));
+        footer.setBackground(Theme.BACKGROUND);
+        footer.add(closeBtn);
+
+        dialog.add(scrollPane, BorderLayout.CENTER);
+        dialog.add(footer, BorderLayout.SOUTH);
+
+        // Nạp dữ liệu song song để cửa sổ mở ngay, không treo UI
+        new Thread(() -> {
+            List<Transaction> list = new ArrayList<>();
+            try {
+                if (account != null && account.getAccountId() != null) {
+                    list = SocketClient.getInstance().getTransactions(account.getAccountId(), 200);
+                }
+            } catch (Exception ignored) {
+            }
+            final List<Transaction> result = list;
+            SwingUtilities.invokeLater(() -> {
+                content.removeAll();
+                if (result.isEmpty()) {
+                    JLabel empty = new JLabel("Chưa có giao dịch nào.");
+                    empty.setFont(new Font(Theme.FONT_FAMILY, Font.PLAIN, 12));
+                    empty.setForeground(Theme.TEXT_MUTED);
+                    empty.setAlignmentX(Component.CENTER_ALIGNMENT);
+                    content.add(Box.createVerticalStrut(20));
+                    content.add(empty);
+                } else {
+                    for (int i = 0; i < result.size(); i++) {
+                        content.add(createTransactionRow(result.get(i)));
+                        if (i < result.size() - 1) {
+                            content.add(createDivider());
+                        }
+                    }
+                }
+                content.revalidate();
+                content.repaint();
+            });
+        }).start();
+
+        dialog.setVisible(true);
+    }
+
+    /** Người dùng bấm "Làm mới số dư": chủ động đồng bộ lại số dư + giao dịch. */
+    private void refreshBalanceAndTransactions() {
+        if (account == null || account.getAccountId() == null) return;
+        new Thread(() -> {
+            try {
+                String accId = account.getAccountId();
+                Response accResp = SocketClient.getInstance().checkAccount(accId);
+                if (accResp != null && accResp.getStatus() == Status.SUCCESS && accResp.getData() != null) {
+                    Account latest = JsonUtil.fromJson(accResp.getData(), Account.class);
+                    if (latest != null && latest.getBalance() != null) {
+                        account.setBalance(latest.getBalance());
+                        SwingUtilities.invokeLater(this::updateBalanceDisplay);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            loadTransactionsFromBackend();
+        }).start();
     }
 
     private String formatAmount(BigDecimal amount) {
@@ -1078,45 +1199,9 @@ public class HomeFrame extends JFrame {
 
 
     private void startRealtimeSync() {
-        if (account == null || account.getAccountId() == null) return;
-
-        autoSyncTimer = new javax.swing.Timer(2000, e -> {
-            new Thread(() -> {
-                try {
-                    String accId = account.getAccountId();
-                    Response accResp = SocketClient.getInstance().checkAccount(accId);
-                    if (accResp != null && accResp.getStatus() == Status.SUCCESS && accResp.getData() != null) {
-                        Account latest = JsonUtil.fromJson(accResp.getData(), Account.class);
-                        if (latest != null && latest.getBalance() != null) {
-                            BigDecimal oldBal = account.getBalance() != null ? account.getBalance() : BigDecimal.ZERO;
-                            BigDecimal newBal = latest.getBalance();
-
-                            if (oldBal.compareTo(newBal) != 0) {
-                                BigDecimal diff = newBal.subtract(oldBal);
-                                account.setBalance(newBal);
-
-                                List<Transaction> newTxList = SocketClient.getInstance().getRecentTransactions(accId);
-
-                                SwingUtilities.invokeLater(() -> {
-                                    updateBalanceDisplay();
-                                    renderTransactions(newTxList);
-
-
-                                    if (diff.compareTo(BigDecimal.ZERO) > 0) {
-                                        String senderName = (newTxList != null && !newTxList.isEmpty())
-                                                ? newTxList.get(0).getDescription()
-                                                : "Đối tác";
-                                        showBalanceChangeNotification("+" + formatAmount(diff) + " đ", "Nhận tiền từ " + senderName);
-                                    }
-                                });
-                            }
-                        }
-                    }
-                } catch (Exception ignored) {
-                }
-            }).start();
-        });
-        autoSyncTimer.start();
+        // Đã bỏ tự động đồng bộ mỗi 2 giây.
+        // Người dùng chủ động cập nhật số dư bằng nút "Làm mới số dư" trên thẻ tài khoản
+        // (refreshBalanceAndTransactions) để tránh gọi kiểm tra số dư liên tục.
     }
 
     public static void main(String[] args) {

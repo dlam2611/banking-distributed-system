@@ -43,6 +43,28 @@ public final class JsonUtil {
 
     private JsonUtil() {}
 
+    /** Lấy giá trị chuỗi của một field trong JSON phẳng (dùng cho payload đơn giản). */
+    public static String getStringField(String json, String field) {
+        if (json == null || field == null) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\"" + java.util.regex.Pattern.quote(field) + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+                .matcher(json);
+        return m.find() ? m.group(1) : null;
+    }
+
+    /** Lấy giá trị số nguyên của một field trong JSON phẳng. */
+    public static Integer getIntField(String json, String field) {
+        if (json == null || field == null) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\"" + java.util.regex.Pattern.quote(field) + "\"\\s*:\\s*(\\d+)")
+                .matcher(json);
+        return m.find() ? Integer.valueOf(m.group(1)) : null;
+    }
+
     public static String toJson(Object obj) {
         if (obj == null) return "null";
 

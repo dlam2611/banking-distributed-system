@@ -66,10 +66,33 @@ public class AdminServerApplication {
             System.out.println("[admin-server] Đã dọn dẹp tài nguyên admin server.");
         }, "admin-server-shutdown"));
 
-        // 4. Mở cổng TCP và phục vụ console quản trị
+        // 4. Mở cổng TCP trong luồng nền (start() là accept loop blocking)
         AdminServer server = new AdminServer(serverId, port);
-        server.start();
+        Thread serverThread = new Thread(server::start, "admin-server-tcp");
+        serverThread.setDaemon(false);
+        serverThread.start();
 
-        System.out.println("[admin-server] Máy chủ quản trị [" + serverId + "] đã dừng.");
+        // 5. Mở luôn giao diện Admin Console: chỉ cần chạy AdminServerApplication là có cả server + UI
+        javax.swing.SwingUtilities.invokeLater(() -> {
+            try {
+                for (javax.swing.UIManager.LookAndFeelInfo info : javax.swing.UIManager.getInstalledLookAndFeels()) {
+                    if ("Nimbus".equals(info.getName())) {
+                        javax.swing.UIManager.setLookAndFeel(info.getClassName());
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            try {
+                ui.AdminConsoleFrame frame = new ui.AdminConsoleFrame();
+                if (frame.isAuthenticated()) {
+                    frame.setVisible(true);
+                } else {
+                    frame.dispose();
+                }
+            } catch (Throwable t) {
+                System.err.println("[admin-server] Không mở được Admin Console: " + t.getMessage());
+            }
+        });
     }
 }

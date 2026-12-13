@@ -173,14 +173,21 @@ public class SocketClient {
     }
 
     public List<Transaction> getRecentTransactions(String accountId) {
+        return getTransactions(accountId, 5);
+    }
+
+    /** Lấy tối đa {@code limit} giao dịch gần nhất của tài khoản (1..200). */
+    public List<Transaction> getTransactions(String accountId, int limit) {
         List<Transaction> list = new ArrayList<>();
         if (accountId == null || accountId.trim().isEmpty()) {
             return list;
         }
+        String id = accountId.trim();
+        int safeLimit = Math.max(1, Math.min(limit, 200));
 
-        Request request = new Request(Command.GET_TRANSACTIONS, accountId);
-        request.setAccountId(accountId);
-        request.setPayload(accountId);
+        Request request = new Request(Command.GET_TRANSACTIONS, id);
+        request.setAccountId(id);
+        request.setPayload("{\"accountId\":\"" + id + "\",\"limit\":" + safeLimit + "}");
         Response response = send(request);
 
         if (response != null && response.getStatus() == Status.SUCCESS && response.getData() != null) {

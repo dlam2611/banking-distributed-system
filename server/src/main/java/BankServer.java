@@ -160,8 +160,20 @@ public class BankServer {
 
                     case GET_TRANSACTIONS:
                         String targetAcc = request.getAccountId();
+                        int txLimit = 5;
+                        String rawPayload = request.getPayload();
+                        if (rawPayload != null && rawPayload.trim().startsWith("{")) {
+                            String accInPayload = util.JsonUtil.getStringField(rawPayload, "accountId");
+                            if (accInPayload != null && !accInPayload.trim().isEmpty()) {
+                                targetAcc = accInPayload;
+                            }
+                            Integer limitInPayload = util.JsonUtil.getIntField(rawPayload, "limit");
+                            if (limitInPayload != null) {
+                                txLimit = Math.max(1, Math.min(limitInPayload, 200));
+                            }
+                        }
                         if (targetAcc == null || targetAcc.trim().isEmpty()) {
-                            targetAcc = request.getPayload();
+                            targetAcc = rawPayload;
                         }
 
                         // Kiểm tra quyền sở hữu chống lỗ hổng IDOR (Lỗi 9)
@@ -171,7 +183,7 @@ public class BankServer {
                             break;
                         }
 
-                        List<Transaction> txList = transactionRepository.findRecentByAccount(targetAcc, 5);
+                        List<Transaction> txList = transactionRepository.findRecentByAccount(targetAcc, txLimit);
                         // Sử dụng JsonUtil chuẩn thay vì ghép chuỗi thủ công (Lỗi 3)
                         String txJson = JsonUtil.toTransactionListJson(txList);
                         response = Response.success(request.getRequestId(), "Thành công", txJson);
